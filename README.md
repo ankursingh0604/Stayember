@@ -2,7 +2,9 @@
 
 Stayember is a chat app for your computer that keeps working when your AI plan runs out. It uses your own ChatGPT, Claude or Gemini account. When that account hits its limit, a free backup model finishes the same reply, and Stayember switches back when your limit resets.
 
-![Stayember's chat screen](docs/chat.png)
+![Connecting a ChatGPT account in Stayember, then working in a terminal: ChatGPT runs out of usage in the middle of a sentence, and Gemini finishes the same change and its test](docs/demo.gif)
+
+*Recorded in the real app with a made-up account, stand-in models and a simulated limit.*
 
 - **Chat that carries on.** If a model stops halfway through a reply, the next one continues from the last word.
 - **Background tasks.** Hand over a whole job, such as "research these laptops and write a comparison". Stayember plans it, works through the steps and saves after each one. If every model is out, it waits and continues by itself.
@@ -11,6 +13,10 @@ Stayember is a chat app for your computer that keeps working when your AI plan r
 - **Your old chats.** Import a ChatGPT or Claude export and carry on any conversation.
 - **Works in your folders.** Type `stayember` in a project folder and say what you want done. It reads, edits and runs commands there, and asks before every change.
 - **Private by design.** No server, no analytics. See [PRIVACY.md](PRIVACY.md).
+
+The same thing works in a chat window in your browser:
+
+![Stayember's chat screen](docs/chat.png)
 
 Stayember is an independent project. It isn't affiliated with, endorsed by or sponsored by OpenAI, Anthropic, Google or any other company named here.
 
