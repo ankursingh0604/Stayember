@@ -3,6 +3,7 @@
 // computer. Stayember sets it up by itself: installs Ollama if it's missing (Windows),
 // starts it, and downloads one small open model sized to the computer's memory.
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -173,17 +174,29 @@ export async function listModels() {
 
 // Ollama silently drops the start of a prompt that is longer than the model's memory
 // setting (often 4,096 tokens). Long prompts ask for enough memory instead.
-async function* streamLong(model, messages, numCtx, { fetchImpl = fetch, signal } = {}) {
+function toOllama({ role, content, tool_calls }) {
+  const args = (s) => {
+    try {
+      return JSON.parse(s || "{}");
+    } catch {
+      return {};
+    }
+  };
+  return { role, content: content ?? "", ...(tool_calls?.length ? { tool_calls: tool_calls.map((tc) => ({ function: { name: tc.function.name, arguments: args(tc.function.arguments) } })) } : {}) };
+}
+
+async function* streamLong(model, messages, tools, numCtx, { fetchImpl = fetch, signal } = {}) {
   const res = await fetchImpl(`${BASE}/api/chat`, {
     method: "POST",
     signal,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, stream: true, messages: messages.map(({ role, content }) => ({ role, content: content ?? "" })), options: { num_ctx: numCtx } }),
+    body: JSON.stringify({ model, stream: true, messages: messages.map(toOllama), ...(tools?.length ? { tools } : {}), options: { num_ctx: numCtx } }),
   });
   if (!res.ok) throw await errorFromResponse(res, "local");
   const decoder = new TextDecoder();
   let buf = "";
   let finish = null;
+  let calls = 0;
   for await (const chunk of res.body) {
     buf += decoder.decode(chunk, { stream: true });
     let i;
@@ -194,17 +207,20 @@ async function* streamLong(model, messages, numCtx, { fetchImpl = fetch, signal 
       const ev = JSON.parse(line);
       if (ev.error) throw new ProviderError("other", ev.error, { provider: "local" });
       if (ev.message?.content) yield { type: "text", text: ev.message.content };
+      for (const tc of ev.message?.tool_calls || []) {
+        yield { type: "tool", index: calls++, id: `call_${crypto.randomUUID().slice(0, 12)}`, name: tc.function?.name, arguments: JSON.stringify(tc.function?.arguments ?? {}) };
+      }
       if (ev.done) finish = ev.done_reason || "stop";
     }
   }
   if (!finish) throw new ProviderError("transient", "The reply was cut off.", { provider: "local" });
-  yield { type: "finish", reason: finish === "length" ? "length" : "stop" };
+  yield { type: "finish", reason: finish === "length" ? "length" : calls ? "tool_calls" : "stop" };
 }
 
 export async function* stream(account, req, opts = {}) {
   try {
-    const need = req.messages.reduce((n, m) => n + (typeof m.content === "string" ? tokens(m.content) : 0), 0);
-    if (need > 2500 && !req.tools?.length) return yield* streamLong(req.model || account.model, req.messages, Math.min(16_384, Math.ceil((need * 1.2 + 2000) / 1024) * 1024), opts);
+    const need = req.messages.reduce((n, m) => n + (typeof m.content === "string" ? tokens(m.content) : 0) + (m.tool_calls ? tokens(JSON.stringify(m.tool_calls)) : 0), req.tools?.length ? tokens(JSON.stringify(req.tools)) : 0);
+    if (need > 2500 || req.work) return yield* streamLong(req.model || account.model, req.messages, req.tools, Math.min(16_384, Math.ceil((need * 1.2 + 2000) / 1024) * 1024), opts);
     yield* streamChatCompletions({ url: `${BASE}/v1/chat/completions`, key: "", provider: "local", ...req, model: req.model || account.model }, opts);
   } catch (e) {
     if (e instanceof ProviderError) throw e;

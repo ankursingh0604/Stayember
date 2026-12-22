@@ -16,6 +16,7 @@ import * as online from "./providers/online.js";
 import { zai, groq, FREE_ORDER } from "./providers/free.js";
 import path from "node:path";
 import { attachFiles, capacity } from "./files/prompt.js";
+import { fitWork } from "./work/fit.js";
 
 export const PROVIDER_NAMES = {
   openai: "ChatGPT",
@@ -157,6 +158,9 @@ export class Engine {
     for (const b of await this.backups(!!request.tools?.length)) list.push({ ...b, role: "backup" });
     const usable = request.external ? list.filter((t) => !PLAN_SIGN_INS.includes(t.provider)) : list;
     // Some connectors (Claude Code) can't serve another app's tool calls.
+    // Work in a folder is different: Claude Code does it with its own tools. The free online
+    // model allows one short reply every 45 seconds, which is too little for that.
+    if (request.work) return usable.filter((t) => t.provider !== "online" && (this.providers[t.provider]?.ownTools || this.providers[t.provider]?.supportsTools !== false));
     if (request.tools?.length) return usable.filter((t) => this.providers[t.provider]?.supportsTools !== false);
     return usable;
   }
@@ -209,6 +213,7 @@ export class Engine {
       const list = await this.providers.openrouter.listFreeModels().catch(() => []);
       info = list.find((m) => m.id === t.model) || {};
     }
+    if (request.work) return fitWork(request.messages, capacity(t, info));
     const call = async (messages) => {
       let text = "";
       for await (const ev of this.providers[t.provider].stream(acct, { messages, model: t.model }, { signal })) if (ev.type === "text") text += ev.text;
@@ -224,7 +229,7 @@ export class Engine {
   async *run(request, { signal } = {}) {
     const targets = await this.chain(request);
     if (!targets.length) {
-      throw new ProviderError("auth", request.external ? "Other apps can't use your ChatGPT or Claude plan through Stayember. Connect a free model or an API key in Models first." : "Connect an AI account first.", {});
+      throw new ProviderError("auth", request.external ? "Other apps can't use your ChatGPT or Claude plan through Stayember. Connect a free model or an API key in Models first." : request.work ? "Connect an AI account that can work with files first, for example: stayember connect chatgpt, claude or gemini" : "Connect an AI account first.", {});
     }
     // Another app skipping the user's plan isn't the plan running out, so the screen's
     // "on backup" state stays as it is.
@@ -287,6 +292,7 @@ export class Engine {
       {},
     );
     out.nextTryAt = next;
+    out.resting = targets.some((t) => this.coolingUntil(t) > this.now()); // waiting can help
     if (!this.store.state.outLogged) {
       this.log("out", `Every model is out of usage. Trying again at ${whenText(next, this.now())}.`);
       this.store.update((s) => (s.outLogged = true));

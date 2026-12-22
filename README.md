@@ -9,7 +9,7 @@ Stayember is a chat app for your computer that keeps working when your AI plan r
 - **Reads almost any file.** PDF, Word, Excel, PowerPoint, photos, scans, audio, video, email, archives and code. Files are read on your computer first.
 - **Free backups.** Gemini, GLM, GPT-OSS and OpenRouter's free models on your own free accounts, or a model that runs on your computer and works offline.
 - **Your old chats.** Import a ChatGPT or Claude export and carry on any conversation.
-- **Terminal too.** The `stayember` command shares the same chats and tasks.
+- **Works in your folders.** Type `stayember` in a project folder and say what you want done. It reads, edits and runs commands there, and asks before every change.
 - **Private by design.** No server, no analytics. See [PRIVACY.md](PRIVACY.md).
 
 Stayember is an independent project. It isn't affiliated with, endorsed by or sponsored by OpenAI, Anthropic, Google or any other company named here.
@@ -63,7 +63,7 @@ The setup guide opens the first time. Pick up to 3 models, connect the accounts 
 | Free online model (Pollinations) | Turn it on, no account | Free, often busy |
 | Model on this computer (Ollama) | One click on Windows. On Mac or Linux, install Ollama first | Free, a 1 to 3 GB download |
 
-**Claude plans.** Stayember runs the official, unmodified Claude Code app and starts its own sign-in, so Stayember never sees your password or token. It gives Claude Code only web search and web fetch, so it can't touch your files. Please read [Anthropic's rules](https://code.claude.com/docs/en/legal-and-compliance) before you build a product on this.
+**Claude plans.** Stayember runs the official, unmodified Claude Code app and starts its own sign-in, so Stayember never sees your password or token. In chats and tasks it gives Claude Code only web search and web fetch, so it can't touch your files. When you work in a folder from the terminal, Claude Code uses its own tools and Stayember asks you before each change or command. Please read [Anthropic's rules](https://code.claude.com/docs/en/legal-and-compliance) before you build a product on this.
 
 **ChatGPT plans.** Stayember uses OpenAI's route for [open-source and locally run apps](https://developers.openai.com/siwc/token-sharing-open-source). A paid or hosted version needs OpenAI's approval.
 
@@ -99,7 +99,10 @@ Click a file in a sent message to see exactly what was read and what was missed.
 The Windows installer adds this command. If you run Stayember from the source code, run `install-stayember-command.cmd` once on Windows, or `npm link` in this folder elsewhere.
 
 ```
-stayember                          chat (/help lists commands, Ctrl+C stops a reply)
+stayember                          work in the folder you are in
+stayember "fix the login page"     the same, starting with that request
+stayember -c                       carry on with your latest work in this folder
+stayember chat                     chat without touching files
 stayember ask "question"           one reply, then exit
 stayember task "goal"              start a background task and follow it
 stayember tasks                    list tasks
@@ -107,6 +110,18 @@ stayember connect <account>        chatgpt, claude, gemini, claude-api, glm, gpt
 stayember status                   which model is in use and what is resting
 stayember models | use | import | app | stop
 ```
+
+### Working in a folder
+
+Go to a project folder, type `stayember` and say what you want done.
+
+- **You approve everything.** Each change is shown as a diff and each command in full. Answer `y`, `n`, or type what to do instead. `a` stops it asking about file changes for this session. Commands always ask, unless you chose `a` for that exact command.
+- **Changes stay in the folder.** Files outside it can't be edited, and reading them asks first. A command you approve can do anything you could do yourself, so read it before you say yes.
+- **It carries on.** If your main model runs out half way, a backup gets the steps done so far and continues. If every model is out, the work waits in the open window and resumes by itself.
+- **`/undo`** puts back the files the last request changed, until Stayember restarts. It can't undo what a command did.
+- **Project notes.** `STAYEMBER.md`, `AGENTS.md` or `CLAUDE.md` in the folder is read at the start.
+
+What the model reads is sent to the service that runs it, including your backups. Files that usually hold keys, such as `.env`, ask first. Small free models make more mistakes than your main one, so check their changes. The free online model is too limited for this and isn't used. Claude plans need Claude Code 2.1.300 or newer.
 
 ## Use it from other apps
 
@@ -142,6 +157,7 @@ Plain Node.js, no build step. `npm test` runs the tests without keys or a networ
 
 - `src/engine.js`: the switching engine every request goes through
 - `src/tasks.js`: background tasks
+- `src/work/`: working in a folder, its file tools and the questions it asks
 - `src/server.js`: the local web server, app API and `/v1` address
 - `src/providers/`: one file per service
 - `src/files/`: file readers

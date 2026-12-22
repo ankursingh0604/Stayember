@@ -7,6 +7,8 @@ import { Store } from "./store.js";
 import { Engine, PROVIDER_NAMES, defaultProviders, targetLabel, mergeExact, continuationMessages, joinContinuation } from "./engine.js";
 import { TaskRunner } from "./tasks.js";
 import { ProviderError } from "./errors.js";
+import { WorkRunner } from "./work/runner.js";
+import { TOOLS } from "./work/tools.js";
 import { FileStore } from "./files/store.js";
 import { FREE, checkFree } from "./providers/free.js";
 import { EFFORTS } from "./providers/claudecode.js";
@@ -44,6 +46,8 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
   const files = new FileStore(store.dir);
   const engine = new Engine(store, { providers, files });
   const tasks = new TaskRunner(store, engine, { autoStart: autoStartTasks });
+  const work = new WorkRunner(store, engine, { files });
+  const choices = new Map(); // terminal window -> what its user allowed without asking again
   const pendingSignIns = new Map(); // state -> pending OAuth data
   let localSetup = { phase: store.state.accounts.local ? "done" : "idle" };
   let actualPort = port;
@@ -271,6 +275,54 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     res.end();
   }
 
+  // ---------------------------------------------------------------- work in a folder (the terminal)
+  async function handleWork(req, res, p, body) {
+    // Claude Code asking whether it may use a tool. The secret belongs to one running request.
+    if (p === "/api/work/hook") return json(res, 200, await work.fromHook(body));
+    if (!work.allowed(req.headers["x-stayember-work"])) return json(res, 403, { error: "Only the stayember command can do this." });
+    if (p === "/api/work/open") return json(res, 200, work.open(String(body.cwd || ""), body.trust === true));
+    if (p === "/api/work/answer") return json(res, 200, { ok: work.answer(body.id, body) });
+    if (p === "/api/work/undo") return json(res, 200, work.undoLast(body.id));
+    if (p === "/api/work/session") {
+      const s = work.load(body.id);
+      if (!s) return json(res, 404, { error: "That work is no longer saved." });
+      const talk = s.messages.filter((m) => !m.note && m.role !== "tool" && m.content?.trim()).slice(-4);
+      return json(res, 200, { id: s.id, title: s.title, talk: talk.map(({ role, content }) => ({ role, content })) });
+    }
+    if (p !== "/api/work/run") return json(res, 404, { error: "Not found" });
+
+    const text = String(body.text || "").trim();
+    if (!text) return json(res, 400, { error: "Say what to do." });
+    const { root } = work.open(String(body.cwd || ""));
+    const session = body.id ? work.load(body.id) : work.create(root);
+    if (!session || session.root !== root) return json(res, 404, { error: "That work belongs to another folder or is no longer saved." });
+    if (work.turns.has(session.id)) return json(res, 409, { error: "Stayember is already working on this in another window." });
+    const mine = choices.get(body.window) || { auto: { edits: false }, allowed: new Set() };
+    if (typeof body.window === "string") {
+      choices.delete(body.window);
+      choices.set(body.window, mine);
+      if (choices.size > 50) choices.delete(choices.keys().next().value);
+    }
+    mine.auto.edits = body.autoEdits === true;
+    const env = Object.fromEntries(Object.entries(body.env && typeof body.env === "object" ? body.env : {}).filter(([, v]) => typeof v === "string"));
+
+    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+    const controller = new AbortController();
+    res.on("close", () => controller.abort());
+    const emit = (ev) => res.write(`${JSON.stringify(ev)}\n`);
+    // Waiting for an answer or a limit can take hours; empty lines keep the connection open.
+    const beat = setInterval(() => res.write("\n"), 20_000);
+    emit({ type: "start", id: session.id });
+    try {
+      await work.run(session, text, { emit, signal: controller.signal, env, hookUrl: `http://127.0.0.1:${actualPort}/api/work/hook`, ...mine });
+    } catch (e) {
+      if (!controller.signal.aborted) emit({ type: "error", message: e.message, kind: e.kind });
+    } finally {
+      clearInterval(beat);
+      res.end();
+    }
+  }
+
   // ---------------------------------------------------------------- /v1 for other apps
   function chunk(id, model, delta, finish = null) {
     return `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
@@ -416,6 +468,8 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     if (p.startsWith("/api/")) {
       if (req.method === "POST" && p === "/api/files") return json(res, 200, await files.add(url.searchParams.get("name"), req));
       const body = req.method === "POST" ? await readJson(req) : {};
+
+      if (req.method === "POST" && p.startsWith("/api/work/")) return handleWork(req, res, p, body);
 
       // Attached files: how reading is going, what was read, and removing one.
       const fileMatch = p.match(/^\/api\/files\/([\w-]+)(\/text)?$/);
@@ -660,7 +714,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       if (req.method === "GET" && p === "/api/chain") {
         const now = Date.now();
         const st = store.state;
-        const chain = (await engine.chain()).map((t) => ({
+        const chain = (await engine.chain(url.searchParams.get("work") ? { work: true, tools: TOOLS } : {})).map((t) => ({
           role: t.role,
           provider: t.provider,
           model: t.model,
@@ -747,6 +801,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     store,
     engine,
     tasks,
+    work,
     listen(p = port) {
       return new Promise((resolve) => {
         server.listen(p, "127.0.0.1", () => {
@@ -757,6 +812,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     },
     close() {
       tasks.stop();
+      work.close();
       files.close();
       server.close();
     },

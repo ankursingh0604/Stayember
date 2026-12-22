@@ -9,10 +9,21 @@ import { ProviderError, errorFromResponse } from "../errors.js";
 import { readSSE } from "../sse.js";
 
 // Internal messages already use the chat-completions shape; keep only known fields.
-export function toChatMessages(messages) {
+// Gemini signs its tool calls and refuses a conversation where a signature is missing, so
+// they go back to it, and calls made by another model get the value Google's documentation
+// gives for that. Other services never see them.
+const UNSIGNED = { google: { thought_signature: "skip_thought_signature_validator" } };
+
+export function toChatMessages(messages, { signed = false } = {}) {
   return messages.map((m) => {
     const out = { role: m.role, content: m.content ?? null };
-    if (m.tool_calls?.length) out.tool_calls = m.tool_calls;
+    if (m.tool_calls?.length) {
+      out.tool_calls = m.tool_calls.map(({ extra_content, ...tc }, i) => {
+        if (!signed) return tc;
+        const extra = extra_content || (i === 0 ? UNSIGNED : null);
+        return extra ? { ...tc, extra_content: extra } : tc;
+      });
+    }
     if (m.tool_call_id) out.tool_call_id = m.tool_call_id;
     if (m.name && m.role === "tool") out.name = m.name;
     return out;
@@ -23,7 +34,7 @@ export async function* streamChatCompletions(
   { url, key, provider, model, messages, tools, toolChoice, extraHeaders = {}, extraBody = {} },
   { fetchImpl = fetch, signal } = {},
 ) {
-  const body = { ...extraBody, model, messages: toChatMessages(messages), stream: true };
+  const body = { ...extraBody, model, messages: toChatMessages(messages, { signed: provider === "gemini" && /^gemini/.test(model || "") }), stream: true };
   if (tools?.length) {
     body.tools = tools;
     if (toolChoice) body.tool_choice = toolChoice;
@@ -37,6 +48,7 @@ export async function* streamChatCompletions(
   if (!res.ok) throw await errorFromResponse(res, provider);
   let finish = null;
   let done = false;
+  let count = 0; // for services that send whole tool calls without numbering them
   for await (const { data } of readSSE(res.body)) {
     if (data === "[DONE]") {
       done = true;
@@ -61,10 +73,11 @@ export async function* streamChatCompletions(
     for (const tc of d.tool_calls || []) {
       yield {
         type: "tool",
-        index: tc.index ?? 0,
+        index: tc.index ?? (tc.id ? count++ : Math.max(0, count - 1)),
         id: tc.id,
         name: tc.function?.name,
         arguments: tc.function?.arguments,
+        ...(tc.extra_content ? { extra: tc.extra_content } : {}),
       };
     }
     if (choice.finish_reason) finish = choice.finish_reason;

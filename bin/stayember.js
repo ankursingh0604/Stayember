@@ -8,6 +8,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { cmdWork } from "./work.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, "..");
@@ -650,9 +651,14 @@ async function cmdServe() {
 
 const HELP = `${c.magenta("◆ Stayember")} ${c.dim(`v${VERSION}`)}: keeps your AI work going when a plan's limit runs out.
 
+${c.bold("Work in a folder")}
+  stayember                         start working in the folder you are in: it reads files,
+                                    and asks before it changes one or runs a command
+  stayember "fix the login page"    the same, starting with that request
+  stayember -c                      carry on with your latest work in this folder
+
 ${c.bold("Chat")}
-  stayember                         chat (same as stayember chat)
-  stayember chat [--last]           chat; --last continues your latest chat
+  stayember chat [--last]           chat without touching files; --last continues your latest chat
   stayember ask "question"          one reply and exit (also reads from a pipe)
   stayember ask "question" --file report.pdf     any type of file; repeat --file for more
 
@@ -678,9 +684,13 @@ ${c.bold("Other")}
   stayember update                  get the newest version
   stayember uninstall               remove Stayember (your chats are kept)`;
 
+const startWork = (args) => cmdWork(args, { api, base: BASE, ensureServer, c, out, fail, version: VERSION, clock, commands: { status: cmdStatus, use: cmdUse, effort: cmdEffort, models: cmdModels } });
+
 async function main(argv) {
-  const [cmd = "chat", ...args] = argv;
+  const [cmd = "work", ...args] = argv;
   switch (cmd) {
+    case "work": return startWork(args);
+    case "-c": case "--continue": return startWork(argv);
     case "chat": return cmdChat(args);
     case "ask": return cmdAsk(args);
     case "status": return cmdStatus();
@@ -702,7 +712,9 @@ async function main(argv) {
     case "update": case "uninstall": return fail(`This copy of Stayember runs from ${ROOT} and wasn't added by the install command, so ${cmd} it there yourself.`);
     case "help": case "--help": case "-h": return out(HELP);
     case "version": case "--version": case "-v": return out(VERSION);
-    default: return fail(`Unknown command "${cmd}". Run stayember help.`);
+    default:
+      if (/\s/.test(cmd)) return startWork(argv); // stayember "fix the login page"
+      return fail(`Unknown command "${cmd}". Run stayember help. To start work with a request, put it in quotes: stayember "${argv.join(" ")}"`);
   }
 }
 

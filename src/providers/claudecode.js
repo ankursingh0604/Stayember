@@ -13,8 +13,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProviderError } from "../errors.js";
 import { toBlocks } from "./anthropic.js";
+import { killTree } from "../work/tools.js";
 
 export const supportsTools = false; // Claude Code runs its own tools; it can't serve another app's tool calls
+export const ownTools = true; // so in the user's folder it works with those, not with Stayember's
 
 export const MODELS = [
   { id: "", name: "Default model" },
@@ -27,6 +29,7 @@ export const MODELS = [
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 const EFFORT_HOOK = fileURLToPath(new URL("./effort-hook.js", import.meta.url));
+const WORK_HOOK = fileURLToPath(new URL("./work-hook.js", import.meta.url));
 const SETTINGS_FILE = "stayember-claude-settings.json";
 
 // Asking for the effort report uses newer Claude Code options, which an older version
@@ -182,10 +185,77 @@ function limitError(resetsAt) {
   return err;
 }
 
-export async function* stream(account, { model, messages }, { signal, cwd, spawnImpl } = {}) {
-  const workdir = cwd || account.workdir;
+// Claude Code's tools in Stayember's terms, so another model can carry on the work and the
+// user is asked about them the same way. Returns null for tools with no match.
+export function fromClaudeTool(name, x = {}) {
+  switch (name) {
+    case "Read": return { name: "read_file", args: { path: x.file_path, ...(x.offset ? { offset: x.offset } : {}), ...(x.limit ? { limit: x.limit } : {}) } };
+    case "Write": return { name: "write_file", args: { path: x.file_path, content: x.content } };
+    case "Edit": return { name: "edit_file", args: { path: x.file_path, old_text: x.old_string, new_text: x.new_string, ...(x.replace_all ? { replace_all: true } : {}) } };
+    case "Bash": case "PowerShell": case "Monitor": return { name: "run_command", args: { command: x.command } };
+    case "Glob": return { name: "list_files", args: { ...(x.path ? { path: x.path } : {}), pattern: x.pattern } };
+    case "Grep": return { name: "search_files", args: { pattern: x.pattern, ...(x.path ? { path: x.path } : {}) } };
+    default: return null;
+  }
+}
+
+const plain = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p.text || "").join("\n") : "");
+
+// What Claude Code needs to be told: everything so far, or only what it hasn't seen when it
+// picks its own session up again.
+export function toWorkPrompt(messages, resumed) {
+  const turns = messages.filter((m) => m.role !== "system");
+  const last = turns.at(-1);
+  const own = last?.role === "user" && !last.note;
+  const before = own ? turns.slice(0, -1) : turns;
+  const lines = before.map((m) => {
+    if (m.role === "tool") return `Result: ${m.content}`;
+    const calls = (m.tool_calls || []).map((tc) => `Did: ${tc.function.name} ${tc.function.arguments}`);
+    return [m.content && `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`, ...calls].filter(Boolean).join("\n");
+  });
+  if (!lines.length) return own ? last.content : "Carry on.";
+  const intro = resumed ? "Since your last message, another assistant carried on this work in the same folder" : "This work was started by another assistant in the same folder";
+  return `<work_so_far>\n${intro}. Files may have changed since.\n\n${lines.join("\n")}\n</work_so_far>\n\n${own ? last.content : "Carry on with the user's latest request from where the work stands. Don't redo finished parts."}`;
+}
+
+// Working in the user's folder. Claude Code keeps its own tools and settings; a hook sends
+// every tool it wants to use to Stayember first, which asks the user.
+function workArgs(work, resume, stateDir) {
+  const node = (file, extra) => ({ type: "command", command: process.execPath, args: [file], ...extra });
+  const file = path.join(stateDir, "stayember-work-settings.json");
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      disableAllHooks: false,
+      hooks: {
+        PreToolUse: [{ matcher: "*", hooks: [node(WORK_HOOK, { timeout: 86_400, onFailure: "block" })] }],
+        Stop: [{ hooks: [node(EFFORT_HOOK, { timeout: 10 })] }],
+      },
+    }),
+  );
+  return ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--include-hook-events", "--permission-mode", "default", "--settings", isWin ? `"${file}"` : file, ...(resume ? ["--resume", resume] : [])];
+}
+
+export async function* stream(account, req, opts = {}) {
+  if (!req.work) return yield* once(account, req, opts);
+  if (!canReportEffort(seenVersion || account.version)) {
+    throw new ProviderError("rejected", 'Claude Code is too old to work in folders. Run "claude update".', { provider: "claude-code" });
+  }
+  let resume = req.work.claude?.id;
+  try {
+    yield* once(account, { ...req, resume }, opts);
+  } catch (e) {
+    // Its saved session is gone (Claude Code tidies up old ones): start again with everything.
+    if (!resume || !/No conversation found/i.test(e.message)) throw e;
+    yield* once(account, req, opts);
+  }
+}
+
+async function* once(account, { model, messages, work, resume }, { signal, cwd, spawnImpl } = {}) {
+  const workdir = work?.cwd || cwd || account.workdir;
   if (workdir) fs.mkdirSync(workdir, { recursive: true });
-  const args = [
+  if (work) fs.mkdirSync(account.workdir, { recursive: true });
+  const args = work ? workArgs(work, resume, account.workdir) : [
     "-p",
     "--output-format",
     "stream-json",
@@ -200,12 +270,12 @@ export async function* stream(account, { model, messages }, { signal, cwd, spawn
     "WebSearch",
     "WebFetch",
   ];
-  const input = toInput(messages);
+  const input = work ? { args: [], stdin: toWorkPrompt(resume ? work.unseen : messages, !!resume) } : toInput(messages);
   args.push(...input.args);
   if (model) args.push("--model", model);
   const effort = EFFORTS.includes(account.effort) ? account.effort : "";
   if (effort) args.push("--effort", effort);
-  if (workdir && canReportEffort(seenVersion || account.version)) {
+  if (!work && workdir && canReportEffort(seenVersion || account.version)) {
     // A Stop hook that prints the effort level. The file is named relative to the working
     // folder because Windows folder names can contain spaces.
     const hook = { type: "command", command: process.execPath, args: [EFFORT_HOOK], timeout: 10 };
@@ -213,13 +283,22 @@ export async function* stream(account, { model, messages }, { signal, cwd, spawn
     args.push("--include-hook-events", "--settings", SETTINGS_FILE);
   }
   // This variable would override the level picked in Stayember.
-  const env = { ...process.env };
+  const env = { ...process.env, ...work?.env, ...(work ? { STAYEMBER_WORK_URL: work.hook.url, STAYEMBER_WORK_SECRET: work.hook.secret } : {}) };
+  if (work) delete env.CLAUDECODE; // set when Stayember was itself started from Claude Code
   if (effort) delete env.CLAUDE_CODE_EFFORT_LEVEL;
 
-  const child = run(claudeBin(account), args, { cwd: workdir, env, signal, spawnImpl });
+  const child = run(claudeBin(account), args, { cwd: workdir, env, spawnImpl });
+  // On Windows Claude Code runs inside a command prompt, so stopping only that would leave
+  // Claude Code itself running.
+  let over = false;
   const kill = () => {
-    if (!child.killed) child.kill();
+    if (over) return;
+    over = true;
+    if (isWin) killTree(child);
+    else if (!child.killed) child.kill();
   };
+  if (signal?.aborted) kill();
+  signal?.addEventListener("abort", kill, { once: true });
   child.stdin.on("error", () => {});
   child.stdin.end(input.stdin);
 
@@ -227,9 +306,10 @@ export async function* stream(account, { model, messages }, { signal, cwd, spawn
   child.stderr.on("data", (d) => (stderr += d));
   const exited = new Promise((resolve) => {
     child.on("error", (e) => resolve({ code: -1, error: e }));
-    child.on("close", (code) => resolve({ code }));
+    child.on("close", (code) => ((over = true), resolve({ code })));
   });
 
+  const known = new Set(); // tool calls passed on, so their results are too
   let buf = "";
   let finished = false;
   try {
@@ -253,6 +333,7 @@ export async function* stream(account, { model, messages }, { signal, cwd, spawn
           if (e?.type === "content_block_delta" && e.delta?.type === "text_delta") yield { type: "text", text: e.delta.text };
         } else if (ev.type === "system" && ev.subtype === "init") {
           seenVersion = ev.claude_code_version || seenVersion;
+          if (work && ev.session_id) yield { type: "meta", session: ev.session_id };
         } else if (ev.type === "system" && ev.subtype === "hook_response") {
           const m = /^stayember-effort:(\w+)/.exec(ev.stdout || "");
           if (m) yield { type: "meta", effort: m[1] };
@@ -269,15 +350,27 @@ export async function* stream(account, { model, messages }, { signal, cwd, spawn
             provider: "claude-code",
             code: ev.error,
           });
+        } else if (work && !ev.parent_tool_use_id && ev.type === "assistant") {
+          const blocks = ev.message?.content || [];
+          const calls = blocks.filter((b) => b.type === "tool_use").map((b) => [b.id, fromClaudeTool(b.name, b.input)]).filter(([, t]) => t);
+          for (const [id] of calls) known.add(id);
+          const m = { role: "assistant", content: blocks.filter((b) => b.type === "text").map((b) => b.text).join("") };
+          if (calls.length) m.tool_calls = calls.map(([id, t]) => ({ id, type: "function", function: { name: t.name, arguments: JSON.stringify(t.args) } }));
+          if (m.content || calls.length) yield { type: "history", message: m };
+        } else if (work && !ev.parent_tool_use_id && ev.type === "user" && Array.isArray(ev.message?.content)) {
+          for (const b of ev.message.content) {
+            if (b.type === "tool_result" && known.has(b.tool_use_id)) yield { type: "history", message: { role: "tool", tool_call_id: b.tool_use_id, content: plain(b.content).slice(0, 16_000) || "(no output)" }, failed: !!b.is_error };
+          }
         } else if (ev.type === "result") {
           if (ev.is_error) {
-            throw new ProviderError("other", ev.result || `Claude Code stopped (${ev.subtype})`, { provider: "claude-code" });
+            throw new ProviderError("other", ev.result || ev.errors?.join(" ") || `Claude Code stopped (${ev.subtype})`, { provider: "claude-code" });
           }
           finished = true;
         }
       }
     }
   } finally {
+    signal?.removeEventListener("abort", kill);
     kill();
   }
   const { code, error } = await exited;
