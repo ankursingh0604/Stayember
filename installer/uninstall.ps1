@@ -12,6 +12,7 @@ if (-not $env:STAYEMBER_YES -and (Read-Host "Remove $name from this computer? (y
   Write-Host 'Kept it'
   return
 }
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {} # Node.js writes UTF-8, and folder names can have accents
 $data = & $nodeExe -e "import(require('url').pathToFileURL(process.argv[1]).href).then(m => console.log(m.defaultDataDir()))" (Join-Path $root 'app\src\store.js')
 Set-Location -LiteralPath $env:USERPROFILE
 
@@ -29,7 +30,7 @@ if (-not $env:STAYEMBER_NO_SYSTEM_CHANGES) {
   $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
   $userPath = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
   if (($userPath -split ';') -contains $bin) {
-    $key.SetValue('Path', (($userPath -split ';') | Where-Object { $_ -and $_ -ne $bin }) -join ';', $key.GetValueKind('Path'))
+    $key.SetValue('Path', (($userPath -split ';') | Where-Object { $_ -ne $bin }) -join ';', $key.GetValueKind('Path'))
     [Environment]::SetEnvironmentVariable('__NAME___PATH_CHANGED', $null, 'User')
   }
   $key.Close()

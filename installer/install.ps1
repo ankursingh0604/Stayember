@@ -128,13 +128,13 @@ function Install-App {
   }
 
   # 4. The command. It finds its files next to itself, so any user name works. "update" and
-  # "uninstall" are one line each, because they replace or delete this very file.
+  # "uninstall" replace or delete this very file, so "(goto) 2>nul" first makes cmd let go of it.
   $psRun = 'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\app\installer'
   $shim = @(
     '@echo off'
     'setlocal'
-    "if /i `"%~1`"==`"update`" $psRun\update.ps1`" & exit /b"
-    "if /i `"%~1`"==`"uninstall`" $psRun\uninstall.ps1`" & exit /b"
+    "if /i `"%~1`"==`"update`" (goto) 2>nul & $psRun\update.ps1`""
+    "if /i `"%~1`"==`"uninstall`" (goto) 2>nul & $psRun\uninstall.ps1`""
     'set "PATH=%PATH%;%~dp0..\node;%APPDATA%\npm"'
     "`"%~dp0..\node\node.exe`" `"%~dp0..\app\bin\__BIN__`" %*"
   ) -join "`r`n"
@@ -174,11 +174,15 @@ function Install-App {
   Write-Host "  Chat in the terminal: $command"
   Write-Host "  Update or remove it: $command update, $command uninstall"
   Write-Host ''
-  & $shimFile app
+  # Started on its own, so the app in the background doesn't hold on to this window's output
+  $open = Start-Process -FilePath $shimFile -ArgumentList 'app' -WorkingDirectory $env:USERPROFILE -WindowStyle Hidden -PassThru
+  if ($open -and $open.WaitForExit(30000) -and $open.ExitCode) {
+    Write-Host "  $name didn't open by itself. Type this to see why: $command serve" -ForegroundColor Yellow
+  }
 }
 
 try { Install-App }
 catch {
   Write-Host ''
-  Write-Host "__NAME__ wasn't installed: $($_.Exception.Message)" -ForegroundColor Red
+  Write-Host "The __NAME__ setup stopped: $($_.Exception.Message)" -ForegroundColor Red
 }
