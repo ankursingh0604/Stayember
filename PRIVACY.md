@@ -1,0 +1,22 @@
+# Privacy
+
+Stayember runs on your computer. The project has no server, no analytics and no account system, and its makers never receive your data.
+
+## What is saved on your computer
+
+Your chats, tasks, settings, API keys, sign-in tokens and the text read from attached files are saved in Stayember's data folder. See "Where things are saved" in the [README](README.md). Deleting a chat deletes what was read from its files. Disconnecting an account deletes its saved key or sign-in.
+
+If you sign in with ChatGPT, your email address and plan details may be saved there too, to show which account is connected.
+
+## What leaves your computer
+
+- **Your messages and what was read from attached files** go to the AI service that answers. When one runs out, the next service in your list gets the same conversation. Each service handles it under its own privacy policy:
+  - ChatGPT and OpenAI
+  - Claude and Anthropic
+  - Gemini (Google may use messages on its free tier to improve its products)
+  - Z.ai, Groq and OpenRouter, which passes messages on to the company running the model
+  - Pollinations, only if you turn on the free online model
+- **The model on this computer** sends nothing out.
+- **Downloads** come from npm, GitHub and Ollama when a feature needs them. Those sites see your internet address, as with any download.
+
+To keep something private, use the model on this computer.
