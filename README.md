@@ -16,15 +16,30 @@ Stayember is an independent project. It isn't affiliated with, endorsed by or sp
 
 ## Install it
 
-A one-line installer for Windows is being tested and isn't released yet. For now, run Stayember from the source code.
+On Windows 10 or 11, open PowerShell and paste this line:
+
+```
+irm https://github.com/ankursingh0604/Stayember/releases/latest/download/install.ps1 | iex
+```
+
+Stayember opens by itself when it's done. You don't need Node.js or admin rights. After that, open it from the Start menu.
+
+| To | Type |
+| --- | --- |
+| Open the app | `stayember app` |
+| Chat in the terminal | `stayember` |
+| Get the newest version | `stayember update` |
+| Remove it (your chats are kept) | `stayember uninstall` |
+
+It installs into `%LOCALAPPDATA%\Programs\Stayember`, with its own copy of Node.js from nodejs.org and its packages from npm. ffmpeg (about 80 MB) is downloaded the first time you attach an audio or video file.
 
 ### From the source code
 
 With [Node.js](https://nodejs.org) 22 or newer, on Windows, Mac or Linux:
 
 ```
-git clone https://github.com/ankursingh0604/Everlit.git stayember
-cd stayember
+git clone https://github.com/ankursingh0604/Stayember.git
+cd Stayember
 npm install
 npm start
 ```
@@ -81,7 +96,7 @@ Click a file in a sent message to see exactly what was read and what was missed.
 
 ## Terminal
 
-Run `install-stayember-command.cmd` once on Windows, or `npm link` in this folder elsewhere.
+The Windows installer adds this command. If you run Stayember from the source code, run `install-stayember-command.cmd` once on Windows, or `npm link` in this folder elsewhere.
 
 ```
 stayember                          chat (/help lists commands, Ctrl+C stops a reply)

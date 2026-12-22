@@ -1,7 +1,7 @@
 {
   "name": "Stayember",
   "command": "stayember",
-  "repo": "ankursingh0604/Everlit",
+  "repo": "ankursingh0604/Stayember",
   "node": {
     "version": "24.24.0",
     "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
