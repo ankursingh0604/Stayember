@@ -1,4 +1,5 @@
-// Makes the three files the install command downloads: install.ps1, latest.json and the app itself.
+// Makes the files the install commands download: install.ps1 and latest.json (Windows),
+// install.sh (Mac and Linux) and the app itself.
 //
 //   npm run package                          uses the GitHub repo in config.json
 //   npm run package -- --source <address>    any other web address (also used for testing)
@@ -31,7 +32,7 @@ const out = path.resolve(option("out") || path.join(ROOT, "dist"));
 // Only these go in. Anything else in the folder (backups, screenshots, tests, data) stays out.
 const INCLUDE = [
   "bin", "src", "public", "package.json", "package-lock.json",
-  "installer/icon.ico", "installer/update.ps1", "installer/uninstall.ps1",
+  "installer/icon.ico", "installer/update.ps1", "installer/uninstall.ps1", "installer/update.sh", "installer/uninstall.sh",
 ];
 const OPTIONAL = ["LICENSE", "LICENSE.txt", "LICENSE.md", "NOTICE", "NOTICE.md", "NOTICE.txt", "THIRD-PARTY-NOTICES.md", "THIRD-PARTY-NOTICES.txt", "THIRD_PARTY_NOTICES.md"];
 
@@ -47,7 +48,7 @@ try {
   for (const item of [...INCLUDE, ...OPTIONAL.filter((f) => fs.existsSync(path.join(ROOT, f)))]) {
     fs.cpSync(path.join(ROOT, item), path.join(stage, item), { recursive: true });
   }
-  for (const f of ["update.ps1", "uninstall.ps1"]) {
+  for (const f of ["update.ps1", "uninstall.ps1", "update.sh", "uninstall.sh"]) {
     const file = path.join(stage, "installer", f);
     fs.writeFileSync(file, fill(fs.readFileSync(file, "utf8")));
   }
@@ -57,10 +58,18 @@ try {
   execFileSync("tar", ["-czf", file, ...fs.readdirSync(stage)], { cwd: stage });
   fs.copyFileSync(path.join(stage, file), path.join(out, file));
   const sha256 = crypto.createHash("sha256").update(fs.readFileSync(path.join(out, file))).digest("hex");
-  fs.writeFileSync(path.join(out, "latest.json"), `${JSON.stringify({ version: pkg.version, file, sha256, node: config.node }, null, 2)}\n`);
+  fs.writeFileSync(path.join(out, "latest.json"), `${JSON.stringify({ version: pkg.version, file, sha256, node: { version: config.node.version, sha256: config.node.sha256 } }, null, 2)}\n`);
   fs.writeFileSync(path.join(out, "install.ps1"), fill(fs.readFileSync(path.join(HERE, "install.ps1"), "utf8")));
-  console.log(`Made ${file}, latest.json and install.ps1 in ${out}`);
-  console.log(`Install command: irm ${source}/install.ps1 | iex`);
+  let sh = fill(fs.readFileSync(path.join(HERE, "install.sh"), "utf8"))
+    .replaceAll("__VERSION__", pkg.version)
+    .replaceAll("__FILE__", file)
+    .replaceAll("__SHA256__", sha256)
+    .replaceAll("__NODE_VERSION__", config.node.version);
+  for (const [build, sum] of Object.entries(config.node.builds)) sh = sh.replaceAll(`__NODE_${build.toUpperCase().replace("-", "_")}__`, sum);
+  fs.writeFileSync(path.join(out, "install.sh"), sh);
+  console.log(`Made ${file}, latest.json, install.ps1 and install.sh in ${out}`);
+  console.log(`Windows:       irm ${source}/install.ps1 | iex`);
+  console.log(`Mac and Linux: curl -fsSL ${source}/install.sh | sh`);
 } finally {
   fs.rmSync(stage, { recursive: true, force: true });
 }

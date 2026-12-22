@@ -21,6 +21,7 @@ const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code) => (s) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : String(s));
 const c = { dim: paint(2), bold: paint(1), cyan: paint(36), green: paint(32), yellow: paint(33), red: paint(31), magenta: paint(35) };
 const out = (s = "") => process.stdout.write(`${s}\n`);
+process.stdout.on("error", (e) => process.exit(e.code === "EPIPE" ? 0 : 1)); // for example: stayember status | head
 const fail = (msg) => {
   process.stderr.write(`${c.red("✗")} ${msg}\n`);
   process.exitCode = 1;

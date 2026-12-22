@@ -171,7 +171,7 @@ function Install-App {
   Write-Host ''
   Write-Host "$name $($latest.version) is ready" -ForegroundColor Green
   Write-Host "  Open it any time from the Start menu, or type: $command app"
-  Write-Host "  Chat in the terminal: $command"
+  Write-Host "  Use it in the terminal: $command"
   Write-Host "  Update or remove it: $command update, $command uninstall"
   Write-Host ''
   # Started on its own, so the app in the background doesn't hold on to this window's output

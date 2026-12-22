@@ -11,7 +11,13 @@ permissions:
   contents: write
 
 jobs:
+  install-check:
+    uses: ./.github/workflows/install-check.yml
+    permissions:
+      contents: read
+
   release:
+    needs: install-check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +38,12 @@ jobs:
 
           \`\`\`
           irm https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.ps1 | iex
+          \`\`\`
+
+          On a Mac or Linux, open Terminal and paste:
+
+          \`\`\`
+          curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh
           \`\`\`
 
           Already installed? Type \`stayember update\`.

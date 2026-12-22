@@ -22,16 +22,23 @@ On Windows 10 or 11, open PowerShell and paste this line:
 irm https://github.com/ankursingh0604/Stayember/releases/latest/download/install.ps1 | iex
 ```
 
-Stayember opens by itself when it's done. You don't need Node.js or admin rights. After that, open it from the Start menu.
+On a Mac or Linux, open Terminal and paste this line:
+
+```
+curl -fsSL https://github.com/ankursingh0604/Stayember/releases/latest/download/install.sh | sh
+```
+
+Stayember opens by itself when it's done. You don't need Node.js or admin rights. After that, open it from the Start menu on Windows, the app menu on Linux, or with `stayember app` in a new terminal window.
 
 | To | Type |
 | --- | --- |
 | Open the app | `stayember app` |
-| Chat in the terminal | `stayember` |
+| Work on the files in a folder | `stayember` in that folder |
+| Chat in the terminal | `stayember chat` |
 | Get the newest version | `stayember update` |
 | Remove it (your chats are kept) | `stayember uninstall` |
 
-It installs into `%LOCALAPPDATA%\Programs\Stayember`, with its own copy of Node.js from nodejs.org and its packages from npm. ffmpeg (about 80 MB) is downloaded the first time you attach an audio or video file.
+It installs into `%LOCALAPPDATA%\Programs\Stayember` on Windows and `~/.local/share/stayember` on Mac and Linux, with its own copy of Node.js from nodejs.org and its packages from npm. ffmpeg (about 80 MB) is downloaded the first time you attach an audio or video file. Linux needs glibc 2.28 or newer, so Alpine isn't supported.
 
 ### From the source code
 
@@ -96,7 +103,7 @@ Click a file in a sent message to see exactly what was read and what was missed.
 
 ## Terminal
 
-The Windows installer adds this command. If you run Stayember from the source code, run `install-stayember-command.cmd` once on Windows, or `npm link` in this folder elsewhere.
+The installers add this command. If you run Stayember from the source code, run `install-stayember-command.cmd` once on Windows, or `npm link` in this folder elsewhere.
 
 ```
 stayember                          work in the folder you are in
