@@ -1,0 +1,38 @@
+{
+  "name": "stayember",
+  "version": "0.12.0",
+  "description": "Keeps AI tasks running: uses your own ChatGPT, Gemini or Claude account and switches to free backup models by itself when the limit runs out.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "package": "node installer/build.mjs",
+    "test": "node --test --test-concurrency=1 test/engine.test.js test/claudecode.test.js test/tasks.test.js test/providers.test.js test/server.test.js test/importer.test.js test/free.test.js test/handoff.test.js test/cli.test.js test/files.test.js test/freemodels.test.js test/setup.test.js test/rename.test.js test/markdown.test.js test/edges.test.js test/installer.test.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@e965/xlsx": "^0.20.3",
+    "@kenjiuno/msgreader": "^1.29.0",
+    "@napi-rs/canvas": "^1.2.1",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/hin": "^1.0.0",
+    "7z-wasm": "^1.2.0",
+    "ffmpeg-static": "^5.3.0",
+    "heic-decode": "^2.1.0",
+    "hyparquet": "^1.35.3",
+    "hyparquet-compressors": "^1.1.5",
+    "pdfjs-dist": "^6.5.438",
+    "postal-mime": "^4.2.2",
+    "sherpa-onnx-node": "^2.0.4",
+    "tesseract.js": "^7.0.0",
+    "utif2": "^4.1.0",
+    "word-extractor": "^1.0.4"
+  },
+  "bin": {
+    "stayember": "bin/stayember.js"
+  }
+}
