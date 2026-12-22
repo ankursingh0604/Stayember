@@ -1,0 +1,76 @@
+// Shared streaming client for OpenAI-style /chat/completions endpoints
+// (Gemini's OpenAI-compatible endpoint and OpenRouter).
+//
+// Every adapter yields the same internal events:
+//   { type: "text", text }
+//   { type: "tool", index, id?, name?, arguments? }   (pieces of a tool call)
+//   { type: "finish", reason }                       ("stop" | "tool_calls" | "length")
+import { ProviderError, errorFromResponse } from "../errors.js";
+import { readSSE } from "../sse.js";
+
+// Internal messages already use the chat-completions shape; keep only known fields.
+export function toChatMessages(messages) {
+  return messages.map((m) => {
+    const out = { role: m.role, content: m.content ?? null };
+    if (m.tool_calls?.length) out.tool_calls = m.tool_calls;
+    if (m.tool_call_id) out.tool_call_id = m.tool_call_id;
+    if (m.name && m.role === "tool") out.name = m.name;
+    return out;
+  });
+}
+
+export async function* streamChatCompletions(
+  { url, key, provider, model, messages, tools, toolChoice, extraHeaders = {}, extraBody = {} },
+  { fetchImpl = fetch, signal } = {},
+) {
+  const body = { ...extraBody, model, messages: toChatMessages(messages), stream: true };
+  if (tools?.length) {
+    body.tools = tools;
+    if (toolChoice) body.tool_choice = toolChoice;
+  }
+  const res = await fetchImpl(url, {
+    method: "POST",
+    signal,
+    headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), "Content-Type": "application/json", ...extraHeaders },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await errorFromResponse(res, provider);
+  let finish = null;
+  let done = false;
+  for await (const { data } of readSSE(res.body)) {
+    if (data === "[DONE]") {
+      done = true;
+      break;
+    }
+    let ev;
+    try {
+      ev = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    if (ev.error) {
+      // Some providers report errors (including rate limits) inside the stream.
+      const status = Number(ev.error.code) || undefined;
+      const kind = status === 429 || status === 402 ? "limit" : status >= 500 ? "transient" : "other";
+      throw new ProviderError(kind, ev.error.message || "Request failed", { provider, status, code: ev.error.code });
+    }
+    const choice = ev.choices?.[0];
+    if (!choice) continue;
+    const d = choice.delta || {};
+    if (d.content) yield { type: "text", text: d.content };
+    for (const tc of d.tool_calls || []) {
+      yield {
+        type: "tool",
+        index: tc.index ?? 0,
+        id: tc.id,
+        name: tc.function?.name,
+        arguments: tc.function?.arguments,
+      };
+    }
+    if (choice.finish_reason) finish = choice.finish_reason;
+  }
+  if (!finish && !done) {
+    throw new ProviderError("transient", "The reply was cut off.", { provider });
+  }
+  yield { type: "finish", reason: finish || "stop" };
+}
