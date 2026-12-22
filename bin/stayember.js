@@ -323,6 +323,7 @@ async function cmdChat(args) {
   };
   rl.on("line", (line) => {
     busy = busy.then(() => handle(line)).catch((e) => fail(e.message)).then(() => {
+      if (rl.closed) return; // Node 24 throws when asked to prompt after /quit
       prompt();
       rl.prompt();
     });
