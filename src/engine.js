@@ -1,0 +1,353 @@
+// The failover engine. Every request (chat, background task, or another app through
+// the /v1 endpoint) goes through here.
+//
+// Order: the user's main account first, then their backup models (2 by default).
+// When a model runs out of usage, signs out, or is down, it is put on a cooldown and
+// the same request moves to the next model right away, with no user action. When the
+// main account's cooldown ends, the next request tries it first again.
+import { ProviderError } from "./errors.js";
+import * as openai from "./providers/openai.js";
+import * as gemini from "./providers/gemini.js";
+import * as anthropic from "./providers/anthropic.js";
+import * as openrouter from "./providers/openrouter.js";
+import * as claudecode from "./providers/claudecode.js";
+import * as local from "./providers/local.js";
+import * as online from "./providers/online.js";
+import { zai, groq, FREE_ORDER } from "./providers/free.js";
+import path from "node:path";
+import { attachFiles, capacity } from "./files/prompt.js";
+
+export const PROVIDER_NAMES = {
+  openai: "ChatGPT",
+  "claude-code": "Claude (your plan)",
+  gemini: "Gemini",
+  anthropic: "Claude API",
+  openrouter: "More free models",
+  zai: "GLM",
+  groq: "GPT-OSS",
+  online: "Free online model",
+  local: "On this computer",
+};
+export const defaultProviders = { openai, gemini, anthropic, openrouter, "claude-code": claudecode, online, local, zai, groq };
+// Personal plans, used through the user's own sign-in. They only answer Stayember's own chat
+// and tasks: OpenAI's Sign in with ChatGPT terms (3.1) forbid giving other tools access to
+// the plan, and Anthropic keeps Claude plan sign-ins for its own apps. Requests from other
+// apps (/v1) use API keys, free models and the model on this computer instead.
+export const PLAN_SIGN_INS = ["openai", "claude-code"];
+// Free backups Stayember provides itself; users don't connect anything for these.
+export const BUILT_IN = ["local"];
+
+const MIN = 60_000;
+
+// A time for the activity log. Limits can reset days later, so other days are named.
+export function whenText(t, now = Date.now()) {
+  const d = new Date(t);
+  const today = d.toDateString() === new Date(now).toDateString();
+  return d.toLocaleString([], { ...(today ? {} : { weekday: "short", month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
+}
+
+export function targetLabel(t) {
+  if (!t) return "";
+  if (["openrouter", "zai", "groq"].includes(t.provider)) return `${t.name || t.model} (free)`;
+  if (t.provider === "online") return `${t.name || t.model} (free online)`;
+  if (t.provider === "local") return `${t.name || t.model} (on this computer)`;
+  return `${PROVIDER_NAMES[t.provider] || t.provider}${t.model ? ` · ${t.name || t.model}` : ""}`;
+}
+
+// Adds a provider's report ({ model } or { effort }) to what is known about a reply.
+export function mergeExact(exact, { model, effort }) {
+  return { ...exact, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+}
+
+// When a model stops mid-reply, the next model gets the text so far and this request.
+export const CONTINUE_PROMPT =
+  "Your previous reply (above) was cut off because that model ran out of usage. Continue it exactly from where it stops: do not repeat anything already written and do not add an introduction. Start with the very next words.";
+
+// Joins a cut-off reply and its continuation, dropping any text the continuation repeated.
+export function joinContinuation(before, after) {
+  if (!before) return after;
+  const max = Math.min(300, before.length, after.length);
+  for (let n = max; n >= 5; n--) {
+    const head = after.slice(0, n);
+    // Only whole-word overlaps, so "cat" + "catalog" isn't mistaken for a repeat.
+    const startsWord = before.length === n || /\s/.test(before[before.length - n - 1]);
+    if (startsWord && before.endsWith(head)) return before + after.slice(n);
+  }
+  const needsSpace = /\S$/.test(before) && /^[A-Za-z0-9]/.test(after);
+  return before + (needsSpace ? " " : "") + after;
+}
+
+// Builds the follow-up request that asks the next model to continue a cut-off reply.
+export function continuationMessages(messages, partialText) {
+  return [...messages, { role: "assistant", content: partialText }, { role: "user", content: CONTINUE_PROMPT }];
+}
+
+export class Engine {
+  constructor(store, { providers = defaultProviders, now = () => Date.now(), files = null } = {}) {
+    this.store = store;
+    this.files = files; // FileStore, for requests with attached files
+    this.providers = providers;
+    this.now = now;
+  }
+
+  get settings() {
+    return this.store.state.settings;
+  }
+
+  log(type, text) {
+    this.store.update((s) => {
+      s.activity.unshift({ at: this.now(), type, text });
+      s.activity.length = Math.min(s.activity.length, 200);
+    });
+  }
+
+  // Credentials for a provider, refreshing ChatGPT tokens when needed.
+  async account(provider) {
+    const acct = this.store.state.accounts[provider];
+    if (!acct) throw new ProviderError("auth", `${PROVIDER_NAMES[provider]} is not connected.`, { provider });
+    if (provider === "openai") {
+      return this.providers.openai.freshAccount(acct, {
+        save: (next) => this.store.update((s) => (s.accounts.openai = next)),
+      });
+    }
+    if (provider === "claude-code") return { ...acct, effort: this.settings.claudeEffort || "", workdir: path.join(this.store.dir, "claude-work") };
+    return acct;
+  }
+
+  // Free backups that need no account: the free online model (once the user turns it
+  // on) and the free model on this computer (once it's set up).
+  builtInBackups(needsTools) {
+    const s = this.store.state;
+    const list = [];
+    if (this.providers.online && s.accounts.online) list.push({ provider: "online", model: s.accounts.online.model || "openai", name: s.accounts.online.name || "GPT-6 Luna" });
+    if (this.providers.local && s.accounts.local?.model) list.push({ provider: "local", model: s.accounts.local.model, name: s.accounts.local.name });
+    return list;
+  }
+
+  // Backups the user chose, or the best free models when they chose none.
+  async backups(needsTools) {
+    const s = this.store.state;
+    const chosen = (s.backups || []).filter((b) => s.accounts[b.provider]);
+    if (chosen.length) return chosen.slice(0, this.settings.backupCount);
+    // Automatic: free models on the user's own connected accounts, then Stayember's
+    // built-in free backups, which need no account.
+    const free = [];
+    for (const provider of FREE_ORDER) {
+      const acct = s.accounts[provider];
+      // A Gemini key connected as a main account may be a paid one, so only keys
+      // from the free models dialog (acct.free) are used without the user picking them.
+      if (!acct || s.primary?.provider === provider || (provider !== "openrouter" && !acct.free)) continue;
+      try {
+        const models = provider === "openrouter" ? await this.providers.openrouter.listFreeModels() : acct.models;
+        free.push(
+          ...models
+            .filter((m) => !needsTools || m.tools !== false)
+            .slice(0, this.settings.backupCount)
+            .map((m) => ({ provider, model: m.id, name: m.name })),
+        );
+      } catch {}
+    }
+    return [...free, ...this.builtInBackups(needsTools)];
+  }
+
+  async chain(request = {}) {
+    const s = this.store.state;
+    const list = [];
+    if (s.primary && s.accounts[s.primary.provider]) list.push({ ...s.primary, role: "main" });
+    for (const b of await this.backups(!!request.tools?.length)) list.push({ ...b, role: "backup" });
+    const usable = request.external ? list.filter((t) => !PLAN_SIGN_INS.includes(t.provider)) : list;
+    // Some connectors (Claude Code) can't serve another app's tool calls.
+    if (request.tools?.length) return usable.filter((t) => this.providers[t.provider]?.supportsTools !== false);
+    return usable;
+  }
+
+  // Main accounts cool down as a whole; free models cool down one by one.
+  cooldownKey(t) {
+    return t.role === "main" ? t.provider : `${t.provider}:${t.model}`;
+  }
+
+  coolingUntil(t) {
+    return this.store.state.cooldowns[this.cooldownKey(t)] || 0;
+  }
+
+  coolDown(t, err) {
+    // Why it is resting, so the screen doesn't call every problem "out of usage".
+    this.store.update((s) => ((s.coolReasons ||= {})[this.cooldownKey(t)] = err.kind));
+    if (err.resetsAt) {
+      // The provider told us when the limit resets: try again right then.
+      this.store.update((s) => {
+        s.cooldowns[this.cooldownKey(t)] = Math.max(err.resetsAt, this.now() + MIN);
+      });
+      return;
+    }
+    const minutes =
+      err.kind === "transient"
+        ? 2
+        : t.role === "main"
+          ? this.settings.retryMainMinutes
+          : this.settings.backupCooldownMinutes;
+    this.store.update((s) => {
+      s.cooldowns[this.cooldownKey(t)] = this.now() + minutes * MIN;
+    });
+  }
+
+  status() {
+    const s = this.store.state;
+    const now = this.now();
+    const cooling = Object.entries(s.cooldowns)
+      .filter(([, until]) => until > now)
+      .map(([key, until]) => ({ key, until }));
+    const mainCooling = s.primary ? (s.cooldowns[s.primary.provider] || 0) > now : false;
+    return { onBackup: !!s.onBackup, mainCooling, cooling, lastUsed: s.lastUsed || null };
+  }
+
+  // The request as this model should get it: attached files put in (long ones read
+  // through in parts with this same model), pictures only for models that see them.
+  async *prepare(t, acct, request, signal) {
+    let info = {};
+    if (t.provider === "openrouter") {
+      const list = await this.providers.openrouter.listFreeModels().catch(() => []);
+      info = list.find((m) => m.id === t.model) || {};
+    }
+    const call = async (messages) => {
+      let text = "";
+      for await (const ev of this.providers[t.provider].stream(acct, { messages, model: t.model }, { signal })) if (ev.type === "text") text += ev.text;
+      return text;
+    };
+    return yield* attachFiles(request.messages, { store: this.files, cap: capacity(t, info), call, topic: request.topic, skip: CONTINUE_PROMPT });
+  }
+
+  // Streams one request with automatic failover. Yields the provider events plus
+  // { type: "using", target } once a model starts answering, and { type: "meta", model, effort }
+  // when the provider reports exactly what the reply ran on. While a long file is read in
+  // parts, { type: "reading", file, from, to, label } comes before "using".
+  async *run(request, { signal } = {}) {
+    const targets = await this.chain(request);
+    if (!targets.length) {
+      throw new ProviderError("auth", request.external ? "Other apps can't use your ChatGPT or Claude plan through Stayember. Connect a free model or an API key in Models first." : "Connect an AI account first.", {});
+    }
+    // Another app skipping the user's plan isn't the plan running out, so the screen's
+    // "on backup" state stays as it is.
+    const quiet = request.external && PLAN_SIGN_INS.includes(this.store.state.primary?.provider);
+    const now = this.now();
+    let lastError = null;
+    let previous = null;
+    let skipped; // why the main model is resting, if it is
+    for (const t of targets) {
+      if (this.coolingUntil(t) > now) {
+        if (t.role === "main") skipped = this.store.state.coolReasons?.[this.cooldownKey(t)];
+        continue;
+      }
+      let started = false;
+      let early = null; // details reported before the first text; not a started reply yet
+      try {
+        const acct = await this.account(t.provider);
+        const { topic, external, ...rest } = request;
+        const prep = this.prepare(t, acct, request, signal);
+        let step;
+        while (!(step = await prep.next()).done) yield { ...step.value, label: targetLabel(t), provider: t.provider, model: t.model || "" };
+        for await (const ev of this.providers[t.provider].stream(acct, { ...rest, messages: step.value, model: t.model }, { signal })) {
+          if (ev.type === "meta") {
+            if (started) quiet || this.noteExact(ev);
+            else {
+              early = { ...early, ...ev };
+              continue;
+            }
+          }
+          if (!started) {
+            started = true;
+            if (!quiet) this.noteServing(t, previous);
+            yield { type: "using", target: t, label: targetLabel(t), because: previous?.err.kind || skipped };
+            if (early) {
+              if (!quiet) this.noteExact(early);
+              yield early;
+            }
+          }
+          yield ev;
+        }
+        return;
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        const err = error instanceof ProviderError ? error : new ProviderError("other", error.message, { provider: t.provider });
+        if (["limit", "auth", "transient"].includes(err.kind)) this.coolDown(t, err);
+        if (started) {
+          // Part of the reply was already sent; the caller retries, and the retry skips this model.
+          err.partial = true;
+          this.log("switch", `${targetLabel(t)} stopped mid-reply (${err.message}). The next try uses another model.`);
+          throw err;
+        }
+        previous = { target: t, err };
+        lastError = err;
+      }
+    }
+    const next = this.nextTryAt(targets);
+    const out = new ProviderError(
+      "out",
+      `All your models are out of usage or unavailable right now${lastError ? ` (last error: ${lastError.message})` : ""}.`,
+      {},
+    );
+    out.nextTryAt = next;
+    if (!this.store.state.outLogged) {
+      this.log("out", `Every model is out of usage. Trying again at ${whenText(next, this.now())}.`);
+      this.store.update((s) => (s.outLogged = true));
+    }
+    throw out;
+  }
+
+  nextTryAt(targets) {
+    const times = targets.map((t) => this.coolingUntil(t)).filter((x) => x > this.now());
+    return times.length ? Math.min(...times) : this.now() + 2 * MIN;
+  }
+
+  // Records which model is serving and writes switch/return entries to the activity log.
+  noteServing(t, previous) {
+    const s = this.store.state;
+    const wasOnBackup = !!s.onBackup;
+    const onBackup = t.role !== "main";
+    if (previous) {
+      this.log("switch", `${targetLabel(previous.target)}: ${previous.err.message.replace(/\.?$/, ".")} Switched to ${targetLabel(t)}.`);
+    } else if (wasOnBackup && !onBackup) {
+      this.log("back", `${targetLabel(t)} is working again. Switched back to it.`);
+    }
+    this.store.update((st) => {
+      st.onBackup = onBackup;
+      st.outLogged = false;
+      st.lastUsed = { at: this.now(), label: targetLabel(t), role: t.role, provider: t.provider, model: t.model || "" };
+    });
+  }
+
+  // Remembers the exact model and effort of the latest reply, for the side panel.
+  noteExact(ev) {
+    this.store.update((s) => {
+      if (s.lastUsed) s.lastUsed = { ...s.lastUsed, exact: mergeExact(s.lastUsed.exact, ev) };
+    });
+  }
+
+  // Runs a request to completion and returns the assembled reply.
+  async complete(request, opts) {
+    let content = "";
+    const tools = [];
+    let finish = "stop";
+    let target = null;
+    let label = "";
+    let exact = null;
+    try {
+      for await (const ev of this.run(request, opts)) {
+        if (ev.type === "using") ({ target, label } = ev);
+      else if (ev.type === "text") content += ev.text;
+      else if (ev.type === "meta") exact = mergeExact(exact, ev);
+      else if (ev.type === "tool") {
+        const tc = (tools[ev.index] ||= { id: ev.id, type: "function", function: { name: "", arguments: "" } });
+        if (ev.id) tc.id = ev.id;
+        if (ev.name) tc.function.name += ev.name;
+        if (ev.arguments) tc.function.arguments += ev.arguments;
+        } else if (ev.type === "finish") finish = ev.reason;
+      }
+    } catch (err) {
+      // Keep what was written before the model stopped, so the next model can carry on from it.
+      if (err.partial) Object.assign(err, { partialContent: content, partialLabel: label });
+      throw err;
+    }
+    return { content, tool_calls: tools.filter(Boolean), finish_reason: finish, target, label, exact };
+  }
+}
