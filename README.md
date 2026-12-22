@@ -65,7 +65,7 @@ The setup guide opens the first time. Pick up to 3 models, connect the accounts 
 
 **Claude plans.** Stayember runs the official, unmodified Claude Code app and starts its own sign-in, so Stayember never sees your password or token. In chats and tasks it gives Claude Code only web search and web fetch, so it can't touch your files. When you work in a folder from the terminal, Claude Code uses its own tools and Stayember asks you before each change or command. Please read [Anthropic's rules](https://code.claude.com/docs/en/legal-and-compliance) before you build a product on this.
 
-**ChatGPT plans.** Stayember uses OpenAI's route for [open-source and locally run apps](https://developers.openai.com/siwc/token-sharing-open-source). A paid or hosted version needs OpenAI's approval.
+**ChatGPT plans.** Stayember uses OpenAI's route for [open-source and locally run apps](https://developers.openai.com/siwc/token-sharing-open-source). Hosting it for other people, or charging for it, needs OpenAI's approval.
 
 **Google.** Messages on Gemini's free tier may be used to improve Google's products, and Google sets age and region limits.
 
