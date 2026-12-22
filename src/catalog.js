@@ -1,22 +1,21 @@
 // Every model Stayember can offer, for the setup guide: free ones first, then the better
-// ones marked "paid". Names and free tiers were checked in December 2026.
+// ones that run on the user's own plan or API key. Names and free tiers were checked in
+// December 2026.
 //
-// Stayember sells nothing: better models run on the user's own plan or API key. PAYMENT is a
-// display setting for anyone who adds payments; while `ready` is false no price is shown.
+// Stayember is free and sells nothing. `needs` says what a better model runs on: "plan" is
+// the user's own ChatGPT or Claude plan, "key" their own API key, which the service bills.
 import os from "node:os";
 import { FREE } from "./providers/free.js";
 import { pickModel } from "./providers/local.js";
 import { MODEL as ONLINE_MODEL, MODEL_NAME as ONLINE_NAME } from "./providers/online.js";
 
-export const PAYMENT = { ready: false, price: null };
-
-// `own`: the user can already use it through their own plan, without paying Stayember.
-const PAID = [
-  { provider: "claude-code", model: "opus", name: "Claude Opus", about: "Hard problems, long work and code", own: true },
-  { provider: "claude-code", model: "sonnet", name: "Claude Sonnet", about: "Strong all-rounder, faster than Opus", own: true },
-  { provider: "claude-code", model: "haiku", name: "Claude Haiku", about: "Quick answers, light on your plan", own: true },
-  { provider: "openai", model: "gpt-6.3-astra", name: "GPT-6.3 Astra", about: "OpenAI's strongest for hard work", own: true },
-  { provider: "openai", model: "gpt-6.2-sol", name: "GPT-6.2 Sol", about: "Everyday ChatGPT model on Plus", own: true },
+const NEEDS = { "claude-code": "plan", openai: "plan", gemini: "key", anthropic: "key" };
+const BETTER = [
+  { provider: "claude-code", model: "opus", name: "Claude Opus", about: "Hard problems, long work and code" },
+  { provider: "claude-code", model: "sonnet", name: "Claude Sonnet", about: "Strong all-rounder, faster than Opus" },
+  { provider: "claude-code", model: "haiku", name: "Claude Haiku", about: "Quick answers, light on your plan" },
+  { provider: "openai", model: "gpt-6.3-astra", name: "GPT-6.3 Astra", about: "OpenAI's strongest for hard work" },
+  { provider: "openai", model: "gpt-6.2-sol", name: "GPT-6.2 Sol", about: "Everyday ChatGPT model on Plus" },
   { provider: "gemini", model: "gemini-4-carbon", name: "Gemini 4 Carbon", about: "Google's strongest for reasoning" },
   { provider: "gemini", model: "gemini-4-neon", name: "Gemini 4 Neon", about: "Close to the top, and faster" },
 ];
@@ -46,7 +45,7 @@ export async function buildCatalog({ state, providers, account, totalmem = os.to
   const missing = []; // providers whose list couldn't be loaded
   const models = [];
   const add = (m) => {
-    if (!models.some((x) => x.provider === m.provider && x.model === m.model)) models.push({ own: false, ...m, connected: !!acct[m.provider] });
+    if (!models.some((x) => x.provider === m.provider && x.model === m.model)) models.push({ ...m, ...(m.tier === "own" ? { needs: NEEDS[m.provider] } : {}), connected: !!acct[m.provider] });
   };
 
   // Free, on the user's own free accounts. After connecting, only the models that key can use.
@@ -67,7 +66,7 @@ export async function buildCatalog({ state, providers, account, totalmem = os.to
   add({ provider: "local", model: local.id, name: local.name, about: "On this computer: private, unlimited, works offline", tier: "free" });
   add({ provider: "online", model: acct.online?.model || ONLINE_MODEL, name: acct.online?.name || ONLINE_NAME, about: "No account at all, but often busy or down", tier: "free" });
 
-  // Paid. A connected ChatGPT account reports its own list, which replaces ours.
+  // On the user's own plan or key. A connected ChatGPT account reports its own list, which replaces ours.
   let chatgpt = null;
   if (acct.openai) {
     try {
@@ -76,15 +75,13 @@ export async function buildCatalog({ state, providers, account, totalmem = os.to
       missing.push("openai");
     }
   }
-  if (chatgpt?.length) for (const m of chatgpt) add({ provider: "openai", model: m.id, name: m.name, about: "In your ChatGPT plan", tier: "paid", own: true });
-  for (const m of PAID) if (!(m.provider === "openai" && chatgpt?.length)) add({ ...m, tier: "paid" });
+  if (chatgpt?.length) for (const m of chatgpt) add({ provider: "openai", model: m.id, name: m.name, about: "In your ChatGPT plan", tier: "own" });
+  for (const m of BETTER) if (!(m.provider === "openai" && chatgpt?.length)) add({ ...m, tier: "own" });
 
   // Whatever is in use now is always on the list, so reopening the guide can't lose it.
   for (const m of [state.primary, ...(state.backups || [])]) {
     if (!m || !acct[m.provider] || m.model == null) continue;
-    const listed = models.find((x) => x.provider === m.provider && x.model === m.model);
-    if (listed) listed.own = true;
-    else add({ provider: m.provider, model: m.model, name: m.provider === "claude-code" && !m.model ? "Claude (default)" : m.name || m.model, about: "In use now", tier: "paid", own: true });
+    add({ provider: m.provider, model: m.model, name: m.provider === "claude-code" && !m.model ? "Claude (default)" : m.name || m.model, about: "In use now", tier: "own" });
   }
-  return { payment: PAYMENT, models, missing };
+  return { models, missing };
 }

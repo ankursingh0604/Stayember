@@ -517,7 +517,7 @@ option { background: #0d1426; }
 .tile b { font-size: 13.5px; font-weight: 600; }
 .tile .small { line-height: 1.35; }
 .tile-tag { flex: none; padding: 3px 8px; border-radius: 7px; font-size: 11.5px; color: var(--green); background: rgba(61, 220, 151, 0.1); }
-.tile-tag.cost { color: var(--amber); background: rgba(255, 181, 71, 0.1); }
+.tile-tag.own { color: var(--cyan); background: rgba(92, 225, 230, 0.1); }
 .fm-link.inline { display: inline; margin: 0; text-decoration: underline; }
 
 .conns { display: flex; flex-direction: column; gap: 10px; }
@@ -528,10 +528,6 @@ option { background: #0d1426; }
 .conn .ob-status:not(:empty) { margin-top: 6px; }
 .ready-act { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
 
-#paid-options { display: flex; flex-direction: column; gap: 10px; }
-.paid-opt { display: flex; flex-direction: column; gap: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
-.paid-opt button { margin-top: 8px; }
-.paid-opt button:disabled { opacity: .55; cursor: default; }
 
 .ob-status { font-size: 12.5px; line-height: 1.5; display: flex; flex-direction: column; gap: 8px; }
 .ob-status .line { display: flex; gap: 8px; align-items: flex-start; }

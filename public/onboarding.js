@@ -3,8 +3,8 @@
 const MAX = 3;
 const STEPS = ["How it works", "Pick models", "Connect", "Ready"];
 const PROVIDERS = {
-  openai: { name: "ChatGPT", how: "Sign in with your ChatGPT account" },
-  "claude-code": { name: "Claude", how: "Sign in with your Claude plan" },
+  openai: { name: "ChatGPT", how: "Sign in with ChatGPT and use your own plan" },
+  "claude-code": { name: "Claude", how: "Sign in with your own Claude plan, such as Pro or Max" },
   gemini: { name: "Gemini", how: "Free, sign in with Google and copy one key" },
   zai: { name: "GLM by Z.ai", how: "Free, continue with Google and copy one key" },
   groq: { name: "Groq", how: "Free, continue with Google and copy one key" },
@@ -14,6 +14,8 @@ const PROVIDERS = {
   anthropic: { name: "Claude API", how: "Paste your own API key in Models" },
 };
 const keyOf = (m) => `${m.provider}|${m.model}`;
+// What a model runs on, in the words shown to the user.
+const needs = (m) => (m.tier === "free" ? "Free" : `${PROVIDERS[m.provider].name.replace(/ API$/, "")} ${m.needs === "plan" ? "plan" : "API key"}`);
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function createOnboarding(ctx) {
@@ -73,10 +75,11 @@ export function createOnboarding(ctx) {
       catalog = next;
       loadError = "";
       // Accounts report their real models once connected. A pick that isn't among them
-      // becomes the closest thing: the first model of the same account.
+      // becomes the closest thing: the first model of the same account and kind, so a free pick
+      // never turns into one the service bills for.
       const seen = new Set();
       picks = picks
-        .map((p) => catalog.models.find((m) => keyOf(m) === keyOf(p)) || (catalog.missing.includes(p.provider) ? p : catalog.models.find((m) => m.provider === p.provider && usable(m) && !seen.has(keyOf(m)) && !picks.some((q) => keyOf(q) === keyOf(m)))))
+        .map((p) => catalog.models.find((m) => keyOf(m) === keyOf(p)) || (catalog.missing.includes(p.provider) ? p : catalog.models.find((m) => m.provider === p.provider && m.tier === p.tier && !seen.has(keyOf(m)) && !picks.some((q) => keyOf(q) === keyOf(m)))))
         .filter((m) => m && !seen.has(keyOf(m)) && seen.add(keyOf(m)));
     } catch (e) {
       if (run !== loadRun) return;
@@ -84,7 +87,6 @@ export function createOnboarding(ctx) {
     }
     if (step !== 0) render();
   }
-  const usable = (m) => m.tier === "free" || m.own;
 
   function go(n) {
     step = n;
@@ -205,7 +207,7 @@ export function createOnboarding(ctx) {
   // Three free models from three different services, so one limit never stops them all.
   function suggest() {
     const list = catalog.models;
-    const own = list.find((m) => m.tier === "paid" && m.own && m.connected);
+    const own = list.find((m) => m.needs === "plan" && m.connected);
     const first = (p) => list.find((m) => m.provider === p && m.tier === "free");
     picks = [own, first("gemini"), first("openrouter"), first("local"), first("zai")].filter(Boolean).slice(0, MAX);
     refreshPick();
@@ -219,15 +221,13 @@ export function createOnboarding(ctx) {
 
   function tile(m) {
     const on = picks.some((p) => keyOf(p) === keyOf(m));
-    const locked = m.tier === "paid" && !(m.own && m.connected);
-    const tag = m.tier === "free" ? "Free" : !locked ? "Your plan" : m.price || catalog.payment.price || "Paid";
-    const b = btn(`tile ${m.tier}${on ? " on" : ""}`, "", () => (on || !locked ? toggle(m) : openPaid(m)));
+    const b = btn(`tile ${m.tier}${on ? " on" : ""}`, "", () => toggle(m));
     b.dataset.key = keyOf(m);
     b.setAttribute("aria-pressed", String(on));
     b.append(
       logo(brandOf(m.provider, m.model, m.name), 32),
       el("span", { className: "g" }, el("b", { textContent: m.name }), el("span", { className: "small dim", textContent: m.about })),
-      el("span", { className: `tile-tag${m.tier === "paid" && locked ? " cost" : ""}`, textContent: tag }),
+      el("span", { className: `tile-tag ${m.tier}`, textContent: needs(m) }),
     );
     return b;
   }
@@ -244,14 +244,14 @@ export function createOnboarding(ctx) {
       if (list.length && (filter === "all" || filter === tier)) box.append(el("div", { className: "tile-head" }, el("h3", { textContent: title }), el("span", { className: "small dim", textContent: sub })), el("div", { className: "tiles" }, ...list.map(tile)));
     };
     group("free", "Free", "No card needed");
-    group("paid", "Better models", catalog.payment.ready ? "Paid, or use your own plan" : "Use your own Claude or ChatGPT plan, or your own API key");
+    group("own", "Better models", "These run on your own plan or API key, and Stayember itself is free");
     if (!box.children.length) box.append(el("p", { className: "dim", textContent: "No model matches that" }));
     if (catalog.missing.includes("openrouter")) box.append(el("p", { className: "small dim" }, "OpenRouter's free models couldn't be loaded right now ", btn("fm-link inline", "Try again", load)));
     return box;
   }
   function viewPick() {
     const count = (t) => (catalog ? catalog.models.filter((m) => t === "all" || m.tier === t).length : "");
-    const tabs = [["all", "All"], ["free", "Free"], ["paid", "Better"]].map(([id, name]) => {
+    const tabs = [["all", "All"], ["free", "Free"], ["own", "Better"]].map(([id, name]) => {
       const b = btn(`seg-btn${filter === id ? " active" : ""}`, `${name} ${count(id)}`.trim(), () => {
         filter = id;
         for (const t of b.parentNode.children) t.classList.toggle("active", t === b), t.setAttribute("aria-pressed", String(t === b));
@@ -273,30 +273,11 @@ export function createOnboarding(ctx) {
     ];
   }
 
-  // A better model the user can't use yet: their own plan, or paying later.
-  function openPaid(m) {
-    const d = $("#paid-dialog");
-    const who = PROVIDERS[m.provider].name;
-    $("#paid-logo").replaceChildren(logo(brandOf(m.provider, m.model, m.name), 48));
-    $("#paid-title").textContent = m.name;
-    $("#paid-sub").textContent = m.about;
-    const options = [];
-    if (m.own) {
-      const use = btn("primary-btn", `Use my ${who} plan`, () => (d.close(), toggle(m)));
-      options.push(el("div", { className: "paid-opt" }, el("b", { textContent: `Have a paid ${who} plan?` }), el("span", { className: "small dim", textContent: "Use it here at no extra cost, you sign in at the next step" }), use));
-    }
-    if (!m.own) {
-      options.push(el("div", { className: "paid-opt" }, el("b", { textContent: `Needs a paid ${who} API key` }), el("span", { className: "small dim", textContent: `Connect ${who} in Models, then choose this model there if your key offers it. ${who} bills you for what you use` })));
-    }
-    $("#paid-options").replaceChildren(...options);
-    d.showModal();
-  }
-  $("#paid-close").onclick = () => $("#paid-dialog").close();
-
   // ------------------------------------------------------------ 3. connect what was picked
   function connectRow(p) {
     const info = PROVIDERS[p];
     const mine = picks.filter((m) => m.provider === p);
+    const billed = p === "gemini" ? mine.filter((m) => m.needs === "key") : [];
     const on = connected(p);
     const st = p === "local" ? ctx.localStatus() : null;
     const busy = st && ["checking", "installing", "starting", "downloading"].includes(st.phase);
@@ -308,7 +289,7 @@ export function createOnboarding(ctx) {
       action = claude.btn;
     } else action = btn("primary-btn", p === "local" ? (st.phase === "error" ? "Try again" : "Download") : p === "online" ? "Turn on" : "Connect", () => (p === "local" ? ctx.startLocalSetup() : p === "online" ? ctx.openFreeSetup() : ctx.connect(p)));
     if (on && p === "claude-code") claude.btn = null;
-    const sub = st && (busy || st.phase === "error") ? plain(st.message) : on ? mine.map((m) => m.name).join(", ") || info.name : info.how;
+    const sub = st && (busy || st.phase === "error") ? plain(st.message) : on ? mine.map((m) => m.name).join(", ") || info.name : billed.length ? "Sign in with Google and copy one key" : info.how;
     return el(
       "div",
       { className: `conn${on ? " on" : ""}` },
@@ -319,6 +300,7 @@ export function createOnboarding(ctx) {
         el("b", { textContent: info.name }),
         el("span", { className: `small ${st?.phase === "error" && !on ? "bad" : "dim"}`, textContent: sub }),
         !on && mine.length ? el("span", { className: "small dim", textContent: `For ${mine.map((m) => m.name).join(", ")}` }) : null,
+        billed.length ? el("span", { className: "small", textContent: `${billed.map((m) => m.name).join(" and ")} ${billed.length > 1 ? "need" : "needs"} a key with billing turned on, and Google charges you for what you use` }) : null,
         busy && st.phase === "downloading" ? el("div", { className: "bar" }, el("i", { style: `width:${st.pct || 0}%` })) : null,
         p === "claude-code" && !on ? claude.status : null,
       ),

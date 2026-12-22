@@ -1,7 +1,7 @@
 // The setup guide's server side: the model list, saving up to 3 picks, and testing a pick.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCatalog, PAYMENT } from "../src/catalog.js";
+import { buildCatalog } from "../src/catalog.js";
 import { createApp } from "../src/server.js";
 import { FREE } from "../src/providers/free.js";
 import { fakeProviders, tmpStore } from "./helpers.js";
@@ -26,15 +26,18 @@ async function appWith(t, script = {}) {
   return { app, store, post, base };
 }
 
-test("the list has every free model, and better ones marked paid with no price yet", async () => {
+test("the list has every free model, and says what each better one runs on", async () => {
   const { providers } = fakeProviders();
   const c = await catalog({}, providers);
   const free = c.models.filter((m) => m.tier === "free").map((m) => m.provider);
   for (const p of ["gemini", "zai", "groq", "openrouter", "local", "online"]) assert.ok(free.includes(p), p);
-  const paid = c.models.filter((m) => m.tier === "paid");
-  assert.ok(paid.some((m) => m.name === "Claude Opus" && m.own));
-  assert.ok(paid.some((m) => m.name === "Gemini 4 Carbon" && !m.own));
-  assert.deepEqual(PAYMENT, { ready: false, price: null });
+  const needs = Object.fromEntries(c.models.filter((m) => m.tier === "own").map((m) => [m.name, m.needs]));
+  assert.equal(needs["Claude Opus"], "plan");
+  assert.equal(needs["GPT-6.3 Astra"], "plan");
+  assert.equal(needs["Gemini 4 Carbon"], "key");
+  // Stayember sells nothing: every model is free, or runs on the user's own plan or key.
+  assert.ok(c.models.every((m) => (m.tier === "free" ? !m.needs : ["plan", "key"].includes(m.needs))));
+  assert.ok(!/price|payment|paid/i.test(JSON.stringify(c)));
   assert.equal(new Set(c.models.map((m) => `${m.provider}|${m.model}`)).size, c.models.length);
 });
 
@@ -50,7 +53,7 @@ test("a connected ChatGPT account shows its own models, and what is in use stays
   const { providers } = fakeProviders();
   const c = await catalog({ accounts: { openai: {}, "claude-code": {} }, primary: { provider: "claude-code", model: "", name: "Default model" } }, providers);
   assert.deepEqual(c.models.filter((m) => m.provider === "openai").map((m) => m.model), ["openai-model"]);
-  assert.ok(c.models.some((m) => m.name === "Claude (default)" && m.own && m.connected));
+  assert.ok(c.models.some((m) => m.name === "Claude (default)" && m.needs === "plan" && m.connected));
 });
 
 test("saving picks sets the main model and backups in order, and three free models are enough", async (t) => {
