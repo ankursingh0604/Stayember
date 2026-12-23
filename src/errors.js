@@ -35,7 +35,11 @@ export async function errorFromResponse(res, provider) {
   try {
     const body = JSON.parse(text);
     const err = Array.isArray(body) ? body[0]?.error : body.error;
-    if (err) {
+    if (typeof err === "string") {
+      // Sign-in servers and Ollama send { "error": "invalid_grant" } or { "error": "some sentence" }.
+      message = body.error_description || err;
+      if (!/\s/.test(err)) code = err;
+    } else if (err) {
       message = err.message || message;
       code = err.code || err.status || err.type;
     }

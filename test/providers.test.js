@@ -315,3 +315,11 @@ test("chat-completions tool call deltas pass through", async () => {
   assert.equal(out.at(-1).reason, "tool_calls");
   assert.equal(out[0].name, "read_file");
 });
+
+test("a refused ChatGPT refresh asks for a new sign-in instead of showing raw JSON", async () => {
+  const fetchImpl = async () => Response.json({ error: "invalid_grant" }, { status: 400 });
+  await assert.rejects(
+    openai.freshAccount({ client_id: "c", refresh_token: "r", expires_at: 0 }, { fetchImpl }),
+    (e) => e.kind === "auth" && e.message === "Your ChatGPT sign-in has ended. Sign in again.",
+  );
+});

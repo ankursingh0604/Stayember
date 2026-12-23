@@ -148,3 +148,61 @@ test("the effort setting is saved, checked and can go back to default", async (t
   assert.equal(s.store.state.settings.claudeEffort, "high");
   assert.equal((await (await s.post("/api/settings", { claudeEffort: "" })).json()).settings.claudeEffort, "");
 });
+
+// The real sign-in code against a stand-in for OpenAI's token endpoint.
+async function signInApp(t, replies) {
+  const openai = await import("../src/providers/openai.js");
+  const store = tmpStore();
+  const sent = [];
+  const fetchImpl = async (url, init) => {
+    sent.push(Object.fromEntries(new URLSearchParams(init.body)));
+    return replies.shift()();
+  };
+  const fake = fakeProviders({}).providers;
+  const providers = {
+    ...fake,
+    openai: {
+      ...fake.openai,
+      createAuthorization: openai.createAuthorization,
+      completeAuthorization: (q, pending, o) => openai.completeAuthorization(q, pending, { ...o, fetchImpl }),
+    },
+  };
+  const app = createApp({ store, providers, port: 0, autoStartTasks: false });
+  const base = `http://127.0.0.1:${await app.listen(0)}`;
+  t.after(() => app.close());
+  const connect = async () => new URL((await (await fetch(`${base}/api/connect/openai`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()).url);
+  // What the browser does when OpenAI sends it back. Returns where Stayember sends it next.
+  const comeBack = async (page, extra = {}) => {
+    const q = new URLSearchParams({ code: `code${sent.length}`, state: page.searchParams.get("state"), ...extra });
+    const r = await fetch(`${base}/auth/callback?${q}`, { redirect: "manual" });
+    return new URL(r.headers.get("location"), base);
+  };
+  return { store, sent, connect, comeBack };
+}
+const refused = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+
+test("a ChatGPT sign-in refused right after registering is tried once more with the issued id", async (t) => {
+  const s = await signInApp(t, [refused, refused]);
+  const first = await s.connect();
+  assert.equal(first.searchParams.get("client_id"), "dynamic_agent_client");
+  const second = await s.comeBack(first, { client_id: "oaiapp_1" });
+  assert.equal(second.origin, "https://auth.openai.com");
+  assert.equal(second.searchParams.get("client_id"), "oaiapp_1");
+  assert.notEqual(second.searchParams.get("state"), first.searchParams.get("state"));
+  assert.notEqual(second.searchParams.get("code_challenge"), first.searchParams.get("code_challenge"));
+  assert.equal(s.store.state.openaiClientId, "oaiapp_1");
+
+  // Refused again: a readable message, no endless loop, and the next Connect starts clean.
+  const end = await s.comeBack(second);
+  assert.equal(s.sent.length, 2);
+  assert.equal(s.sent[1].client_id, "oaiapp_1");
+  assert.equal(end.searchParams.get("signin_error"), "ChatGPT didn't accept the sign-in. Press Connect to try again.");
+  assert.equal((await s.connect()).searchParams.get("client_id"), "dynamic_agent_client");
+});
+
+test("the issued ChatGPT id is kept when the sign-in fails for another reason", async (t) => {
+  const s = await signInApp(t, [() => new Response("", { status: 503 })]);
+  const end = await s.comeBack(await s.connect(), { client_id: "oaiapp_1" });
+  assert.equal(end.searchParams.get("signin_error"), "ChatGPT's sign-in isn't answering right now. Try again in a minute.");
+  assert.equal((await s.connect()).searchParams.get("client_id"), "oaiapp_1");
+});

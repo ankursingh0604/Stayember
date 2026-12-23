@@ -49,6 +49,20 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
   const work = new WorkRunner(store, engine, { files });
   const choices = new Map(); // terminal window -> what its user allowed without asking again
   const pendingSignIns = new Map(); // state -> pending OAuth data
+  // Prepares a ChatGPT sign-in and returns the address of OpenAI's sign-in page.
+  function startChatGPTSignIn({ retried = false } = {}) {
+    const saved = store.state.accounts.openai;
+    const { url, pending } = providers.openai.createAuthorization({
+      hostId: store.state.hostId,
+      redirectUri: `http://127.0.0.1:${actualPort}/auth/callback`,
+      savedClientId: saved?.client_id || store.state.openaiClientId,
+      idTokenHint: saved?.id_token,
+    });
+    pending.retried = retried;
+    for (const [k, v] of pendingSignIns) if (Date.now() - v.createdAt > 15 * 60_000) pendingSignIns.delete(k);
+    pendingSignIns.set(pending.state, pending);
+    return url;
+  }
   let localSetup = { phase: store.state.accounts.local ? "done" : "idle" };
   let actualPort = port;
   // An earlier version saved the Claude account's email here. It isn't used.
@@ -455,6 +469,10 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       const q = Object.fromEntries(url.searchParams);
       const pending = pendingSignIns.get(q.state);
       pendingSignIns.delete(q.state);
+      // A first sign-in registers this app and returns its own client id. Keep it even if
+      // the next step fails, so another try doesn't register again.
+      const issued = pending && !pending.clientId && !q.error && q.client_id;
+      if (issued) store.update((s) => (s.openaiClientId = issued));
       try {
         const record = await providers.openai.completeAuthorization(q, pending, { hostId: store.state.hostId });
         store.update((s) => {
@@ -464,6 +482,14 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
         });
         res.writeHead(302, { Location: "/?connected=openai" });
       } catch (e) {
+        // OpenAI can refuse the code right after registering. Its guide says to start a fresh
+        // sign-in with the issued id, so do that once before showing an error.
+        if (e.code === "invalid_grant" && !pending.retried) {
+          res.writeHead(302, { Location: startChatGPTSignIn({ retried: true }) });
+          return res.end();
+        }
+        // Still refused: the saved id may belong to another account, so next time register again.
+        if (["invalid_grant", "invalid_client"].includes(e.code)) store.update((s) => delete s.openaiClientId);
         res.writeHead(302, { Location: `/?signin_error=${encodeURIComponent(e.message)}` });
       }
       return res.end();
@@ -497,16 +523,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       if (req.method === "GET" && p === "/api/free-models") return json(res, 200, { models: await providers.openrouter.listFreeModels() });
 
       if (req.method === "POST" && p === "/api/connect/openai") {
-        const saved = store.state.accounts.openai;
-        const { url: authUrl, pending } = providers.openai.createAuthorization({
-          hostId: store.state.hostId,
-          redirectUri: `http://127.0.0.1:${actualPort}/auth/callback`,
-          savedClientId: saved?.client_id || store.state.openaiClientId,
-          idTokenHint: saved?.id_token,
-        });
-        for (const [k, v] of pendingSignIns) if (Date.now() - v.createdAt > 15 * 60_000) pendingSignIns.delete(k);
-        pendingSignIns.set(pending.state, pending);
-        return json(res, 200, { url: authUrl });
+        return json(res, 200, { url: startChatGPTSignIn() });
       }
 
       if (req.method === "POST" && p === "/api/connect/openrouter") {

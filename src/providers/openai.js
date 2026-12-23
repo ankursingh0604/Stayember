@@ -150,7 +150,13 @@ export async function completeAuthorization(query, pending, { hostId, fetchImpl 
       resource: RESOURCE,
     }),
   });
-  if (!res.ok) throw await errorFromResponse(res, "openai");
+  if (!res.ok) {
+    const err = await errorFromResponse(res, "openai");
+    if (err.code === "invalid_grant") err.message = "ChatGPT didn't accept the sign-in. Press Connect to try again.";
+    else if (res.status >= 500 || res.status === 429) err.message = "ChatGPT's sign-in isn't answering right now. Try again in a minute.";
+    else err.message = `ChatGPT sign-in failed (${err.code || res.status}). Press Connect to try again.`;
+    throw err;
+  }
   const tokens = await res.json();
   const claims = await verifyIdToken(tokens.id_token, { clientId, nonce: pending.nonce, fetchImpl, keys });
   const scopes = (tokens.scope || "").split(/\s+/).filter(Boolean);
