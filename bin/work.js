@@ -67,7 +67,7 @@ class Input {
       process.stdout.write(`${prompt}${l}\n`);
       return Promise.resolve(l);
     }
-    if (this.closed) return Promise.resolve(null);
+    if (this.closed || signal?.aborted) return Promise.resolve(null);
     this.rl.setPrompt(prompt);
     this.rl.prompt();
     return new Promise((resolve) => {
@@ -117,7 +117,7 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
 
   const { chain } = await api("GET", "/api/chain?work=1");
   if (!chain.length) {
-    fail("No connected model can work with files yet. Connect one first, for example:\n  stayember connect chatgpt     your ChatGPT plan\n  stayember connect claude      your Claude plan\n  stayember connect gemini      free key");
+    fail("No connected model can work with files yet. Connect one first, for example:\n  stayember connect chatgpt     ChatGPT Plus or Pro\n  stayember connect claude      your Claude plan\n  stayember connect gemini      free key");
     return leave();
   }
   const [main, ...rest] = chain;
@@ -224,59 +224,82 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
     }
   }
 
+  // The server's lines, read ahead so that a closed connection is noticed during a question too.
+  async function* events(body, gone) {
+    const lines = [];
+    let wake = () => {};
+    let over = false;
+    let error = null;
+    (async () => {
+      const decoder = new TextDecoder();
+      let buf = "";
+      try {
+        for await (const chunk of body) {
+          const parts = (buf + decoder.decode(chunk, { stream: true })).split("\n");
+          buf = parts.pop();
+          lines.push(...parts.filter((l) => l.trim()));
+          wake();
+        }
+      } catch (e) {
+        error = e;
+      }
+      over = true;
+      gone.abort();
+      wake();
+    })();
+    for (;;) {
+      while (lines.length) yield JSON.parse(lines.shift());
+      if (over) break;
+      await new Promise((resolve) => (wake = resolve));
+    }
+    if (error) throw error;
+  }
+
   async function request(words) {
     controller = new AbortController();
     const { signal } = controller;
-    const decoder = new TextDecoder();
-    let buf = "";
     let ended = false;
     busy("Thinking");
     try {
       const res = await call("run", { cwd, id, text: words, window, autoEdits, env: process.env }, { signal });
-      for await (const chunk of res.body) {
-        buf += decoder.decode(chunk, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!line) continue;
-          const ev = JSON.parse(line);
-          if (ev.type === "start") id = ev.id;
-          else if (ev.type === "using") {
-            say(ev.continuing ? c.yellow(`↪ ${ev.label} carries on with the work`) : c.cyan(`● ${ev.label}`) + (ev.role !== "main" ? c.dim("  (backup)") : ""));
-            busy("Thinking");
-          } else if (ev.type === "text") text(ev.text);
-          else if (ev.type === "step") {
-            say(heading(ev));
-            if (ev.diff) showDiff(ev.diff);
-            busy("Working");
-          } else if (ev.type === "ask") {
-            const a = await askUser(ev, signal);
-            if (!signal.aborted) await call("answer", { id: ev.id, ...a });
-            busy("Working");
-          } else if (ev.type === "result") {
-            if (ev.output !== undefined) {
-              const lines = safe(ev.output).trimEnd().split("\n");
-              const tail = lines.slice(-12);
-              say(c.dim([...(lines.length > 12 ? [`  … ${lines.length - 12} earlier lines`] : []), ...tail.map((l) => `  ${l.slice(0, 200)}`)].join("\n")));
-            }
-            if (ev.failed && ev.summary) say(c.red(`  ${safe(ev.summary)}`));
-            busy("Thinking");
-          } else if (ev.type === "handoff") say(c.yellow(ev.limit ? `⚡ ${ev.from} ran out of usage. Handing the work over` : `⚡ ${ev.from} stopped: ${safe(ev.message).replace(/[.\s]+$/, "")}. Carrying on from there`));
-          else if (ev.type === "waiting") say(c.yellow(`⏸ ${ev.limit ? "Every model is out of usage" : "No model can answer right now"}. The work carries on by itself at ${clock(ev.until)}. Keep this window open, or press Ctrl+C to stop`));
-          else if (ev.type === "note") say(c.yellow(ev.text));
-          else if (ev.type === "done") {
-            ended = true;
-            const by = ev.exact && [ev.exact.model, ev.exact.effort && `${["on", "off"].includes(ev.exact.effort) ? `thinking ${ev.exact.effort}` : `${ev.exact.effort} effort`}`].filter(Boolean).join(" · ");
-            if (ev.changed.length) say(c.green(`✓ Changed ${ev.changed.map(safe).join(", ")}`) + c.dim("  /undo puts it back"));
-            if (by) say(c.dim(`  ${by}`));
-          } else if (ev.type === "error") {
-            ended = true;
-            calm();
-            if (!lineStart) out();
-            lineStart = true;
-            fail(safe(ev.message));
+      const gone = new AbortController(); // the server closed, so a question on screen has no one to answer to
+      for await (const ev of events(res.body, gone)) {
+        if (ev.type === "start") id = ev.id;
+        else if (ev.type === "using") {
+          say(ev.continuing ? c.yellow(`↪ ${ev.label} carries on with the work`) : c.cyan(`● ${ev.label}`) + (ev.role !== "main" ? c.dim("  (backup)") : ""));
+          busy("Thinking");
+        } else if (ev.type === "text") text(ev.text);
+        else if (ev.type === "step") {
+          say(heading(ev));
+          if (ev.diff) showDiff(ev.diff);
+          busy("Working");
+        } else if (ev.type === "ask") {
+          const a = await askUser(ev, AbortSignal.any([signal, gone.signal]));
+          if (gone.signal.aborted && !signal.aborted) out();
+          else if (!signal.aborted) await call("answer", { id: ev.id, ...a });
+          busy("Working");
+        } else if (ev.type === "result") {
+          if (ev.output !== undefined) {
+            const lines = safe(ev.output).trimEnd().split("\n");
+            const tail = lines.slice(-12);
+            say(c.dim([...(lines.length > 12 ? [`  … ${lines.length - 12} earlier lines`] : []), ...tail.map((l) => `  ${l.slice(0, 200)}`)].join("\n")));
           }
+          if (ev.failed && ev.summary) say(c.red(`  ${safe(ev.summary)}`));
+          busy("Thinking");
+        } else if (ev.type === "handoff") say(c.yellow(ev.limit ? `⚡ ${ev.from} ran out of usage. Handing the work over` : `⚡ ${ev.from} stopped: ${safe(ev.message).replace(/[.\s]+$/, "")}. Carrying on from there`));
+        else if (ev.type === "waiting") say(c.yellow(`⏸ ${ev.limit ? "Every model is out of usage" : "No model can answer right now"}. The work carries on by itself at ${clock(ev.until)}. Keep this window open, or press Ctrl+C to stop`));
+        else if (ev.type === "note") say(c.yellow(ev.text));
+        else if (ev.type === "done") {
+          ended = true;
+          const by = ev.exact && [ev.exact.model, ev.exact.effort && (["on", "off"].includes(ev.exact.effort) ? `thinking ${ev.exact.effort}` : `${ev.exact.effort} effort`)].filter(Boolean).join(" · ");
+          if (ev.changed.length) say(c.green(`✓ Changed ${ev.changed.map(safe).join(", ")}`) + c.dim("  /undo puts it back"));
+          if (by) say(c.dim(`  ${by}`));
+        } else if (ev.type === "error") {
+          ended = true;
+          calm();
+          if (!lineStart) out();
+          lineStart = true;
+          fail(safe(ev.message));
         }
       }
       if (!ended && !signal.aborted) fail("Stayember closed before the work was finished. Say carry on to continue");

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
+import { errorForCode } from "../src/providers/openai.js";
 import { connectedStore, fakeProviders, tmpStore } from "./helpers.js";
 
 async function start(script) {
@@ -196,8 +197,15 @@ test("a ChatGPT sign-in refused right after registering is tried once more with 
   const end = await s.comeBack(second);
   assert.equal(s.sent.length, 2);
   assert.equal(s.sent[1].client_id, "oaiapp_1");
-  assert.equal(end.searchParams.get("signin_error"), "ChatGPT didn't accept the sign-in. Press Connect to try again.");
+  assert.equal(end.searchParams.get("signin_error"), "ChatGPT didn't accept the sign-in. It only works with a ChatGPT Plus or Pro plan. If you have one, press Connect to try again.");
   assert.equal((await s.connect()).searchParams.get("client_id"), "dynamic_agent_client");
+});
+
+test("a cancelled or refused ChatGPT sign-in says which plans work", async (t) => {
+  const s = await signInApp(t, [() => Response.json({ access_token: "a", id_token: "x.y.z", scope: "openid" })]);
+  const end = await s.comeBack(await s.connect(), { error: "access_denied" });
+  assert.equal(end.searchParams.get("signin_error"), "Sign-in was cancelled. It only works with a ChatGPT Plus or Pro plan.");
+  assert.match(errorForCode("subscription_sharing_user_not_eligible", "", 403).message, /needs a Plus or Pro plan/);
 });
 
 test("the issued ChatGPT id is kept when the sign-in fails for another reason", async (t) => {

@@ -15,7 +15,7 @@ const BETTER = [
   { provider: "claude-code", model: "sonnet", name: "Claude Sonnet", about: "Strong all-rounder, faster than Opus" },
   { provider: "claude-code", model: "haiku", name: "Claude Haiku", about: "Quick answers, light on your plan" },
   { provider: "openai", model: "gpt-6.3-astra", name: "GPT-6.3 Astra", about: "OpenAI's strongest for hard work" },
-  { provider: "openai", model: "gpt-6.2-sol", name: "GPT-6.2 Sol", about: "Everyday ChatGPT model on Plus" },
+  { provider: "openai", model: "gpt-6.2-sol", name: "GPT-6.2 Sol", about: "Everyday ChatGPT model" },
   { provider: "gemini", model: "gemini-4-carbon", name: "Gemini 4 Carbon", about: "Google's strongest for reasoning" },
   { provider: "gemini", model: "gemini-4-neon", name: "Gemini 4 Neon", about: "Close to the top, and faster" },
 ];

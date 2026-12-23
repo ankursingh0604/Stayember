@@ -344,6 +344,29 @@ async function start(script, { store = connectedStore() } = {}) {
   return { app, port, store, run, calls: f.calls };
 }
 
+test("Stayember closing while it asks a question says so instead of waiting for an answer", async (t) => {
+  const root = folder({ "a.txt": "one\n" });
+  const s = await start({ openai: [use("write_file", { path: "a.txt", content: "two\n" })] });
+  const child = spawn(process.execPath, [BIN], { cwd: root, env: { ...process.env, STAYEMBER_PORT: String(s.port), STAYEMBER_NO_SPAWN: "1", NO_COLOR: "1", STAYEMBER_DATA_DIR: s.store.dir } });
+  t.after(() => child.kill());
+  let out = "";
+  const until = async (re) => {
+    for (let i = 0; i < 200 && !re.test(out); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.match(out, re);
+  };
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (out += d));
+  await until(/Work here\?/);
+  child.stdin.write("y\n");
+  await until(/Say what you want done/);
+  child.stdin.write("change one to two\n");
+  await until(/Make this change\?/);
+  s.app.close();
+  s.app.server.closeAllConnections(); // as when the program ends
+  await until(/Stayember closed before the work was finished/);
+  assert.equal(read(root, "a.txt"), "one\n");
+});
+
 test("stayember in a folder: trust question, change, command, undo, and -c later", async (t) => {
   const root = folder({ "a.txt": "one\n" });
   const s = await start({ openai: [use("write_file", { path: "a.txt", content: "two\n" }), use("run_command", { command: "echo ran\u202e it" }), { text: "Changed it." }, { text: "Hello again." }] });

@@ -68,7 +68,7 @@ The setup guide opens the first time. Pick up to 3 models, connect the accounts 
 
 | Account | How you connect | Cost |
 | --- | --- | --- |
-| ChatGPT | OpenAI's "Sign in with ChatGPT" | Uses your plan's limits |
+| ChatGPT | OpenAI's "Sign in with ChatGPT". Needs a Plus or Pro plan | Uses your plan's limits |
 | Claude plan | Your own installed Claude Code app, signed in by you | Uses your plan's limits |
 | Claude API | Your own API key | Anthropic bills you per use |
 | Gemini | Sign in with your Google account and copy one key | Has a free tier |
@@ -79,7 +79,7 @@ The setup guide opens the first time. Pick up to 3 models, connect the accounts 
 
 **Claude plans.** Stayember runs the official, unmodified Claude Code app and starts its own sign-in, so Stayember never sees your password or token. In chats and tasks it gives Claude Code only web search and web fetch, so it can't touch your files. When you work in a folder from the terminal, Claude Code uses its own tools and Stayember asks you before each change or command. Please read [Anthropic's rules](https://code.claude.com/docs/en/legal-and-compliance) before you build a product on this.
 
-**ChatGPT plans.** Stayember uses OpenAI's route for [open-source and locally run apps](https://developers.openai.com/siwc/token-sharing-open-source). Hosting it for other people, or charging for it, needs OpenAI's approval.
+**ChatGPT plans.** OpenAI lets only [Plus and Pro plans](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites) be used in other apps, so a Free or Go account can't connect here. Stayember uses OpenAI's route for [open-source and locally run apps](https://developers.openai.com/siwc/token-sharing-open-source). Hosting it for other people, or charging for it, needs OpenAI's approval.
 
 **Google.** Messages on Gemini's free tier may be used to improve Google's products, and Google sets age and region limits. A Google AI Pro or Ultra plan can't be used here: Google opens that only to [apps it has approved](https://aistudio.google.com/docs/google-ai-plan-in-other-apps), and Stayember never borrows another app's Google sign-in.
 

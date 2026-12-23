@@ -349,5 +349,14 @@ export function rtf(src) {
     else if (m[4]) put(m[4] === "~" ? " " : m[4] === "-" || m[4] === "_" ? "" : m[4]);
     else if (m[6]) put(m[6]);
   }
-  return result("Rich text document", { text: tidy(out.join("")) });
+  // Pictures are stored as hex text. PNG and JPEG are the ones other programs can read too.
+  const images = [];
+  let other = 0;
+  for (const m of src.matchAll(/\\pict\b/g)) {
+    if (/\{\\nonshppict\s*\{?$/.test(src.slice(Math.max(0, m.index - 20), m.index))) continue; // a second copy for old programs
+    const p = /^[^]{0,4000}?\\(png|jpeg)blip\b[^{}]*?[\s}]([0-9a-f\s]{200,})/i.exec(src.slice(m.index, src.indexOf("\\pict", m.index + 5) >>> 0));
+    if (p) images.push({ label: `picture ${images.length + 1}.${p[1] === "png" ? "png" : "jpg"}`, get: () => Buffer.from(p[2].replace(/\s+/g, ""), "hex") });
+    else other++;
+  }
+  return result("Rich text document", { text: tidy(out.join("")), images, ...(other ? { status: "partial", notes: [`${other} picture${other === 1 ? "" : "s"} inside the document could not be read.`] } : {}) });
 }

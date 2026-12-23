@@ -426,7 +426,7 @@ async function cmdConnect(args) {
   const provider = providerOf(args[0]);
   if (!provider) {
     return out(`Connect an account:
-  stayember connect chatgpt      sign in with your ChatGPT plan
+  stayember connect chatgpt      sign in with ChatGPT (needs Plus or Pro)
   stayember connect claude       use your Claude plan through Claude Code
   stayember connect gemini       paste a free Gemini key
   stayember connect claude-api   paste a Claude API key
@@ -437,7 +437,10 @@ async function cmdConnect(args) {
   stayember connect local        free model on this computer`);
   }
   await ensureServer();
-  if (provider === "openai") return connectWithBrowser("openai", "/api/connect/openai", "ChatGPT");
+  if (provider === "openai") {
+    out(c.dim("This needs a ChatGPT Plus or Pro plan. OpenAI doesn't allow it with the Free or Go plan"));
+    return connectWithBrowser("openai", "/api/connect/openai", "ChatGPT");
+  }
   if (provider === "online") {
     out(`Free backup models, no account or sign-up needed:
   • Free online model (GPT-6 Luna): about 100 replies a day on this internet

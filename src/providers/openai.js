@@ -16,6 +16,8 @@ export const RESOURCE = "https://api.openai.com/v1";
 export const SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const FIRST_TIME_CLIENT = "dynamic_agent_client";
 const APP_NAME = "Stayember";
+// https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites
+const NEEDS_PLAN = "It only works with a ChatGPT Plus or Pro plan.";
 
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 
@@ -39,7 +41,7 @@ const FRIENDLY = {
   subscription_sharing_usage_limit_exceeded:
     "Your ChatGPT plan limit for this app is used up. You can check it in ChatGPT's usage settings.",
   subscription_sharing_user_not_eligible:
-    "Your ChatGPT plan or workspace can't be used in other apps.",
+    "OpenAI says this ChatGPT account can't be used in other apps. It needs a Plus or Pro plan, and a work account may be blocked.",
 };
 
 export function errorForCode(code, message, status) {
@@ -139,7 +141,7 @@ function incomplete(reason) {
 export async function completeAuthorization(query, pending, { hostId, fetchImpl = fetch, keys } = {}) {
   if (!pending || query.state !== pending.state) throw new Error("This sign-in link has expired or was already used. Press Connect to try again.");
   if (query.error) {
-    throw new Error(query.error === "access_denied" ? "Sign-in was cancelled." : `ChatGPT sign-in failed (${String(query.error).slice(0, 60)}). Press Connect to try again.`);
+    throw new Error(query.error === "access_denied" ? `Sign-in was cancelled. ${NEEDS_PLAN}` : `ChatGPT sign-in failed (${String(query.error).slice(0, 60)}). Press Connect to try again.`);
   }
   if (!query.code) throw incomplete("no code");
   if (pending.clientId && query.client_id && query.client_id !== pending.clientId) {
@@ -162,7 +164,8 @@ export async function completeAuthorization(query, pending, { hostId, fetchImpl 
   });
   if (!res.ok) {
     const err = await errorFromResponse(res, "openai");
-    if (err.code === "invalid_grant") err.message = "ChatGPT didn't accept the sign-in. Press Connect to try again.";
+    // OpenAI gives no reason here, but accounts on the Free plan end up with this answer.
+    if (err.code === "invalid_grant") err.message = `ChatGPT didn't accept the sign-in. ${NEEDS_PLAN} If you have one, press Connect to try again.`;
     else if (res.status >= 500 || res.status === 429) err.message = "ChatGPT's sign-in isn't answering right now. Try again in a minute.";
     else err.message = `ChatGPT sign-in failed (${err.code || res.status}). Press Connect to try again.`;
     throw err;
@@ -177,7 +180,7 @@ export async function completeAuthorization(query, pending, { hostId, fetchImpl 
   }
   const scopes = (tokens.scope || "").split(/\s+/).filter(Boolean);
   if (!scopes.includes("chatgpt.tokens.use.direct")) {
-    throw new Error("ChatGPT plan use was not allowed. Sign in again and allow \"Use your ChatGPT plan\".");
+    throw new Error(`ChatGPT plan use was not allowed. ${NEEDS_PLAN} If you have one, sign in again and allow "Use your ChatGPT plan".`);
   }
   return recordFromTokens(tokens, { clientId, hostId, claims });
 }

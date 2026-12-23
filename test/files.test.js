@@ -11,6 +11,7 @@ import zlib from "node:zlib";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { rtf } from "../src/files/office.js";
 import { FileStore } from "../src/files/store.js";
 import { Engine } from "../src/engine.js";
 import { createApp, trimHistory } from "../src/server.js";
@@ -38,7 +39,7 @@ async function read(name, data = fixture(name), store = files) {
 const EXPECT = [
   ["report.docx", "read", /launch date is 14 March 2027[\s\S]*Hosting\s*\t₹1,250[\s\S]*CONFIDENTIAL HDR[\s\S]*48213/],
   ["report.doc", "partial", /14 March 2027/],
-  ["report.rtf", "read", /14 March 2027[\s\S]*₹1,250/],
+  ["report.rtf", "read", /14 March 2027[\s\S]*₹1,250[\s\S]*48213/],
   ["deck.pptx", "read", /Growth was 18 percent[\s\S]*Speaker notes: Mention the Pune office[\s\S]*Q2 = 19\.25/],
   ["deck.ppt", "partial", /Growth was 18 percent/],
   ["sales.xlsx", "read", /Amount: 500 numbers, sum 205937\.5[\s\S]*2026-01-01,South,100[\s\S]*Secret" \(hidden sheet\)[\s\S]*hidden value,42/],
@@ -239,5 +240,15 @@ test("stayember ask --file reads the file and sends it", async (t) => {
   child.stderr.on("data", (d) => (out += d));
   await new Promise((r) => child.on("close", r));
   assert.match(out, /✓ Read report\.rtf[\s\S]*It is 14 March\./);
-  assert.match(s.calls[0].messages[0].content, /14 March 2027/);
+  const [text, picture] = s.calls[0].messages[0].content;
+  assert.match(text.text, /14 March 2027/);
+  assert.equal(picture.type, "image_url", "the picture inside the file is sent too");
+});
+
+test("a picture in a rich text file that can't be read is mentioned", () => {
+  const png = "89504e47".repeat(60);
+  const r = rtf(`{\\rtf1 Hello {\\*\\shppict{\\pict\\pngblip ${png}}}{\\nonshppict{\\pict\\wmetafile8 ${png}}}{\\pict\\wmetafile8 ${png}}}`);
+  assert.equal(r.images.length, 1);
+  assert.equal(r.status, "partial");
+  assert.deepEqual(r.notes, ["1 picture inside the document could not be read."]);
 });

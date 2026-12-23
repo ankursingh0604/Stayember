@@ -111,7 +111,7 @@ const KEY_HELP = {
   anthropic: { title: "Connect the Claude API", help: 'Paste an Anthropic API key from the <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Claude Console</a><br>Use is billed to your Anthropic account<br>To use your Claude Pro or Max plan instead, connect "Claude (your plan)"' },
 };
 const ACCOUNT_INFO = {
-  openai: { brand: "openai", text: "Sign in with ChatGPT and use your Plus or Pro plan" },
+  openai: { brand: "openai", text: "Needs ChatGPT Plus or Pro, OpenAI doesn't allow this with the Free or Go plan" },
   "claude-code": { brand: "claude", text: "Runs your own Claude Code app, signed in with your Pro or Max plan" },
   gemini: { brand: "gemini", text: "Sign in with your Google account and copy one free key", connect: "Sign in with Google" },
   anthropic: { brand: "claude", text: "Anthropic API key, billed per use" },

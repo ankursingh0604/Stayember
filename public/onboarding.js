@@ -3,7 +3,7 @@
 const MAX = 3;
 const STEPS = ["How it works", "Pick models", "Connect", "Ready"];
 const PROVIDERS = {
-  openai: { name: "ChatGPT", how: "Sign in with ChatGPT and use your own plan" },
+  openai: { name: "ChatGPT", how: "Needs ChatGPT Plus or Pro, OpenAI doesn't allow this with the Free or Go plan" },
   "claude-code": { name: "Claude", how: "Sign in with your own Claude plan, such as Pro or Max" },
   gemini: { name: "Gemini", how: "Free, sign in with Google and copy one key", connect: "Sign in with Google" },
   zai: { name: "GLM by Z.ai", how: "Free, continue with Google and copy one key" },
@@ -15,7 +15,7 @@ const PROVIDERS = {
 };
 const keyOf = (m) => `${m.provider}|${m.model}`;
 // What a model runs on, in the words shown to the user.
-const needs = (m) => (m.tier === "free" ? "Free" : `${PROVIDERS[m.provider].name.replace(/ API$/, "")} ${m.needs === "plan" ? "plan" : "API key"}`);
+const needs = (m) => (m.tier === "free" ? "Free" : `${PROVIDERS[m.provider].name.replace(/ API$/, "")} ${m.provider === "openai" ? "Plus or Pro" : m.needs === "plan" ? "plan" : "API key"}`);
 // A connected model that can take over from the picks: another account first, since models on
 // one account run out together. Never one the service bills for, or the often busy online one.
 export function spareFor(picks, models) {

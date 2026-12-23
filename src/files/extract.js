@@ -330,7 +330,7 @@ export async function extract(file, name, ctx = context()) {
     return r || binary(buf, name, bytes);
   }
   if (type === "pdf") return (await import("./pdf.js")).readPdf(buf, ctx);
-  if (type === "rtf") return rtf(buf.toString("latin1"));
+  if (type === "rtf") return embedded(rtf(buf.toString("latin1")), ctx);
   if (type === "parquet") return parquet(buf);
   if (type === "picture") return readImage(buf, { ext, progress: ctx.progress });
 
