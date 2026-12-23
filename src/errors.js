@@ -70,6 +70,15 @@ export async function errorFromResponse(res, provider) {
     status: res.status,
     code,
   });
+  // Google's own text is a page of quota names. "limit: 0" means the key's plan has none of
+  // this model at all, which is what Neon and Carbon answer without billing. Waiting won't help.
+  if (provider === "gemini" && res.status === 429 && /quota/i.test(message)) {
+    if (/\blimit: 0\b/.test(message)) {
+      err.message = "This Gemini model needs a key with billing turned on in Google AI Studio. Gemini 4 Hydrogen and the Flash models are free.";
+      return err;
+    }
+    err.message = "Gemini's usage limit for this model is reached for now.";
+  }
   // A Retry-After header (seconds) tells us exactly when to try this model again.
   const retry = Number(res.headers?.get?.("retry-after"));
   // Gemini puts the same thing in the message instead: "Please retry in 34.07s."

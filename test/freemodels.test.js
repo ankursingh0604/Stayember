@@ -52,6 +52,17 @@ test("Gemini's wait time, written in its message, becomes the retry time", async
   assert.ok(Math.abs(e.resetsAt - Date.now() - 34_070) < 1000);
 });
 
+test("Gemini's long quota text becomes one sentence, and a model without a free tier says it needs billing", async () => {
+  const google = (limit) => `You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: ${limit}, model: gemini-4-neon\nPlease retry in 34.07s.`;
+  const used = await errorFromResponse(fail(429, google(20)), "gemini");
+  assert.equal(used.message, "Gemini's usage limit for this model is reached for now.");
+  assert.ok(Math.abs(used.resetsAt - Date.now() - 34_070) < 1000);
+  const billed = await errorFromResponse(fail(429, google(0)), "gemini");
+  assert.match(billed.message, /needs a key with billing turned on/);
+  assert.equal(billed.kind, "limit", "a backup takes over");
+  assert.equal(billed.resetsAt, undefined, "trying again in 34 seconds would not help");
+});
+
 async function appWith(t, { store = connectedStore(), script = {}, checkFreeKey, extra = {} } = {}) {
   const fp = fakeProviders(script);
   Object.assign(fp.providers, { zai: fp.providers.anthropic, groq: fp.providers.anthropic }, extra);
