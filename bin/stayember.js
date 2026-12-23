@@ -460,10 +460,10 @@ async function cmdConnect(args) {
     return out(`${c.green("✓")} Connected.`);
   }
   if (["gemini", "zai", "groq"].includes(provider)) {
-    const where = { gemini: "https://aistudio.google.com/apikey", zai: "https://z.ai/manage-apikey/apikey-list", groq: "https://console.groq.com/keys" }[provider];
+    const where = { gemini: "https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Faistudio.google.com%2Fapikey", zai: "https://z.ai/manage-apikey/apikey-list", groq: "https://console.groq.com/keys" }[provider];
     let key = args[1];
     if (!key) {
-      out(`Opening ${c.cyan(where)}\nSign up there with your email, create a key and copy it.`);
+      out(`Opening ${c.cyan(where)}\nSign in there with your Google account, create a key and copy it.`);
       openBrowser(where);
       key = await ask("Paste the key: ", { hidden: true });
     }

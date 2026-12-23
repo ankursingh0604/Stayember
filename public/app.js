@@ -2,6 +2,7 @@
 import { parseExport, readZipText } from "/importer.js";
 import { createOnboarding } from "/onboarding.js";
 import { md } from "/markdown.js";
+import { copiedKey } from "/keys.js";
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -106,7 +107,7 @@ const KEY_HELP = {
 const ACCOUNT_INFO = {
   openai: { brand: "openai", text: "Sign in with ChatGPT and use your Plus or Pro plan" },
   "claude-code": { brand: "claude", text: "Runs your own Claude Code app, signed in with your Pro or Max plan" },
-  gemini: { brand: "gemini", text: "Free Gemini API key from Google AI Studio" },
+  gemini: { brand: "gemini", text: "Sign in with your Google account and copy one free key", connect: "Sign in with Google" },
   anthropic: { brand: "claude", text: "Anthropic API key, billed per use" },
 };
 const STATUS_TEXT = { queued: "Queued", running: "Working", waiting: "Waiting", paused: "Paused", done: "Done", failed: "Stopped" };
@@ -1161,7 +1162,7 @@ function renderAccounts() {
     ...MAIN.map((p) => {
       const a = state.accounts[p];
       const info = ACCOUNT_INFO[p];
-      const btn = el("button", { className: a.connected ? "ghost-btn" : "primary-btn", textContent: a.connected ? "Disconnect" : "Connect" });
+      const btn = el("button", { className: a.connected ? "ghost-btn" : "primary-btn", textContent: a.connected ? "Disconnect" : info.connect || "Connect" });
       btn.onclick = () => (a.connected ? disconnect(p) : connect(p));
       return el(
         "div",
@@ -1181,11 +1182,11 @@ function renderAccounts() {
 // Google's page for them: it opens the page with "Continue with Google" on it.
 const FREE_MODELS = {
   gemini: {
-    brand: "gemini", name: "Gemini", sub: "Google's free models, long memory", site: "Google",
+    brand: "gemini", name: "Gemini", sub: "Google's free models, long memory", site: "Google", connect: "Sign in with Google",
     // Google asks which account to use, then goes on to the key page.
     page: "https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Faistudio.google.com%2Fapikey",
-    steps: ["Choose your Google account", "Press “Create API key” and copy it"],
-    note: "Free, no card needed\nGoogle may use free messages to improve its products, so keep private things out",
+    steps: ["Sign in with your Gmail or other Google account", "Press “Create API key” and copy it"],
+    note: "Free, no card needed\nGoogle doesn't let Stayember use a Google AI Pro or Ultra plan yet\nGoogle may use free messages to improve its products, so keep private things out",
   },
   zai: {
     brand: "zhipu", name: "GLM", sub: "GLM 4.7 Flash by Z.ai", site: "Z.ai",
@@ -1214,12 +1215,13 @@ function openFreeModel(provider) {
   $("#fm-title").textContent = `Connect ${m.name}`;
   $("#fm-sub").textContent = m.sub;
   const steps = [...m.steps];
-  if (!m.approve) steps.push("Paste it here");
+  if (!m.approve) steps.push("Come back here and press “Use the copied key”");
   $("#fm-steps").hidden = false;
   $("#fm-steps").replaceChildren(...steps.map((textContent) => el("li", { textContent })));
   $("#fm-key").value = "";
   $("#fm-key").disabled = false;
-  $("#fm-key").hidden = !!m.approve;
+  $("#fm-key").hidden = $("#fm-paste").hidden = !!m.approve;
+  $("#fm-paste").disabled = false;
   $("#fm-reopen").hidden = false;
   $("#fm-note").textContent = m.note;
   $("#fm-status").replaceChildren();
@@ -1236,8 +1238,9 @@ async function fmOpenPage() {
   // Beside the dialog, which sits in the middle of the page, so both stay visible.
   const left = Math.max(0, Math.round(screenX + outerWidth / 2 - 200 - w));
   const top = Math.max(0, Math.round(screenY + (outerHeight - h) / 2));
-  // Opened during the click, or the browser blocks it.
-  cur.popup = open("about:blank", "stayember-connect", `popup,width=${w},height=${h},left=${left},top=${top}`);
+  // Opened during the click, or the browser blocks it. Each window gets its own name, because
+  // the browser won't let Stayember move one that is already on the provider's page.
+  cur.popup = open("about:blank", `stayember-connect-${Date.now()}`, `popup,width=${w},height=${h},left=${left},top=${top}`);
   $("#fm-reopen").textContent = cur.popup ? "Open the page again" : `Open ${m.site}`;
   if (!cur.popup) return fmSay("bad", `Your browser blocked the window, press “Open ${m.site}” below`);
   $("#fm-status").replaceChildren();
@@ -1280,21 +1283,43 @@ async function fmConnect() {
   const key = $("#fm-key").value.trim();
   if (!key || cur.busy) return;
   cur.busy = true;
-  $("#fm-key").disabled = true;
+  $("#fm-key").disabled = $("#fm-paste").disabled = true;
   fmSay("busy", "Checking that it answers…");
   try {
     state = await api("/api/free/connect", { provider: cur.provider, key });
-    if (cur.popup && !cur.popup.closed) cur.popup.close();
     fmDone(cur);
   } catch (e) {
     if (fm !== cur) return;
     cur.busy = false;
-    $("#fm-key").disabled = false;
+    $("#fm-key").disabled = $("#fm-paste").disabled = false;
     $("#fm-key").value = "";
     $("#fm-key").focus();
     fmSay("bad", e.message);
   }
 }
+// Takes the key from the clipboard. The browser asks before the first time; after that,
+// coming back to Stayember with a copied key is enough.
+async function fmUseCopied(asked) {
+  const cur = fm;
+  if (!cur || cur.busy || FREE_MODELS[cur.provider].approve) return;
+  let text;
+  try {
+    if (!asked && (await navigator.permissions.query({ name: "clipboard-read" })).state !== "granted") return;
+    text = await navigator.clipboard.readText();
+  } catch {
+    if (asked && fm === cur) (fmSay("bad", "Your browser didn't share what you copied, paste the key in the box instead"), $("#fm-key").focus());
+    return;
+  }
+  if (fm !== cur || cur.busy) return;
+  const key = copiedKey(cur.provider, text);
+  if (!key) return void (asked && fmSay("bad", `What you copied isn't a ${FREE_MODELS[cur.provider].site} key, copy the whole key and try again`));
+  if (!asked && key === cur.tried) return; // it was refused a moment ago
+  cur.tried = key;
+  $("#fm-key").value = key;
+  fmConnect();
+}
+$("#fm-paste").onclick = () => fmUseCopied(true);
+addEventListener("focus", () => fmUseCopied(false));
 // Pasting is enough; there is no extra button to press.
 $("#fm-key").oninput = (e) => e.inputType === "insertFromPaste" && fmConnect();
 $("#fm-key").onkeydown = (e) => e.key === "Enter" && fmConnect();
@@ -1309,9 +1334,10 @@ function fmDone(cur) {
   clearInterval(cur.timer);
   const m = FREE_MODELS[cur.provider];
   if (fm === cur) {
-    for (const id of ["#fm-steps", "#fm-key", "#fm-reopen"]) $(id).hidden = true;
-    fmSay("ok", "Connected, Stayember switches to it when your main plan runs out");
-    setTimeout(() => fm === cur && $("#fm-dialog").close(), 1800);
+    for (const id of ["#fm-steps", "#fm-key", "#fm-paste", "#fm-reopen"]) $(id).hidden = true;
+    const main = state.primary?.provider === cur.provider;
+    fmSay("ok", `Connected, ${main ? "and it's your main model" : "Stayember switches to it when your main plan runs out"}${m.approve ? "" : `. You can close the ${m.site} window`}`);
+    setTimeout(() => fm === cur && $("#fm-dialog").close(), 2600);
   } else notice(`${m.title || m.name} connected`);
   modelCache.clear();
   renderAll();
@@ -1568,7 +1594,7 @@ function freeBackupsBox() {
   const paint = () => {
     const accounts = Object.entries(FREE_MODELS).map(([p, m]) => {
       const on = state.accounts[p].connected;
-      const btn = el("button", { type: "button", className: on ? "ghost-btn" : "primary-btn", textContent: on ? "Disconnect" : "Connect" });
+      const btn = el("button", { type: "button", className: on ? "ghost-btn" : "primary-btn", textContent: on ? "Disconnect" : m.connect || "Connect" });
       btn.onclick = () => (on ? disconnect(p) : openFreeModel(p));
       const title = m.title || m.name;
       return el(

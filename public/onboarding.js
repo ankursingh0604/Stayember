@@ -5,7 +5,7 @@ const STEPS = ["How it works", "Pick models", "Connect", "Ready"];
 const PROVIDERS = {
   openai: { name: "ChatGPT", how: "Sign in with ChatGPT and use your own plan" },
   "claude-code": { name: "Claude", how: "Sign in with your own Claude plan, such as Pro or Max" },
-  gemini: { name: "Gemini", how: "Free, sign in with Google and copy one key" },
+  gemini: { name: "Gemini", how: "Free, sign in with Google and copy one key", connect: "Sign in with Google" },
   zai: { name: "GLM by Z.ai", how: "Free, continue with Google and copy one key" },
   groq: { name: "Groq", how: "Free, continue with Google and copy one key" },
   openrouter: { name: "OpenRouter", how: "Free, continue with Google, then Authorize" },
@@ -287,7 +287,7 @@ export function createOnboarding(ctx) {
     else if (p === "claude-code") {
       claude.btn ||= btn("primary-btn", "Connect", () => ctx.setupClaude(claude.status, claude.btn));
       action = claude.btn;
-    } else action = btn("primary-btn", p === "local" ? (st.phase === "error" ? "Try again" : "Download") : p === "online" ? "Turn on" : "Connect", () => (p === "local" ? ctx.startLocalSetup() : p === "online" ? ctx.openFreeSetup() : ctx.connect(p)));
+    } else action = btn("primary-btn", p === "local" ? (st.phase === "error" ? "Try again" : "Download") : p === "online" ? "Turn on" : info.connect || "Connect", () => (p === "local" ? ctx.startLocalSetup() : p === "online" ? ctx.openFreeSetup() : ctx.connect(p)));
     if (on && p === "claude-code") claude.btn = null;
     const sub = st && (busy || st.phase === "error") ? plain(st.message) : on ? mine.map((m) => m.name).join(", ") || info.name : billed.length ? "Sign in with Google and copy one key" : info.how;
     return el(

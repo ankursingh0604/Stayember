@@ -70,7 +70,7 @@ The setup guide opens the first time. Pick up to 3 models, connect the accounts 
 | ChatGPT | OpenAI's "Sign in with ChatGPT" | Uses your plan's limits |
 | Claude plan | Your own installed Claude Code app, signed in by you | Uses your plan's limits |
 | Claude API | Your own API key | Anthropic bills you per use |
-| Gemini | Your own key from Google AI Studio | Has a free tier |
+| Gemini | Sign in with your Google account and copy one key | Has a free tier |
 | GLM (Z.ai), GPT-OSS (Groq) | Your own free key | Free |
 | OpenRouter | One click to authorize | Only its free models are used |
 | Free online model (Pollinations) | Turn it on, no account | Free, often busy |
@@ -80,7 +80,7 @@ The setup guide opens the first time. Pick up to 3 models, connect the accounts 
 
 **ChatGPT plans.** Stayember uses OpenAI's route for [open-source and locally run apps](https://developers.openai.com/siwc/token-sharing-open-source). Hosting it for other people, or charging for it, needs OpenAI's approval.
 
-**Google.** Messages on Gemini's free tier may be used to improve Google's products, and Google sets age and region limits.
+**Google.** Messages on Gemini's free tier may be used to improve Google's products, and Google sets age and region limits. A Google AI Pro or Ultra plan can't be used here: Google opens that only to [apps it has approved](https://aistudio.google.com/docs/google-ai-plan-in-other-apps), and Stayember never borrows another app's Google sign-in.
 
 ## How switching works
 
