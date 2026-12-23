@@ -142,6 +142,20 @@ test("when a model runs out, the next one gets the finished steps and carries on
   assert.equal(results(r.session).at(-1), "new");
 });
 
+test("when four models in a row run out mid-reply, the fifth still finishes the work", async () => {
+  const store = connectedStore();
+  store.update((s) => {
+    s.accounts.gemini = { key: "g" };
+    s.settings.backupCount = 4;
+    s.backups = [...["a:free", "b:free", "c:free"].map((model) => ({ provider: "openrouter", model })), { provider: "gemini", model: "gem" }];
+  });
+  const cut = { text: "Part", error: "limit" };
+  const r = await work(folder(), { openai: [cut], openrouter: [cut, cut, cut], gemini: [{ text: "Finished." }] }, { store });
+  assert.equal(r.error, null);
+  assert.equal(r.events.filter((e) => e.type === "handoff").length, 4);
+  assert.equal(r.session.messages.at(-1).content, "Finished.");
+});
+
 test("when every model is out, the work waits and then carries on by itself", async () => {
   let at = Date.now();
   const store = connectedStore();

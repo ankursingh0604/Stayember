@@ -91,3 +91,19 @@ test("chat: a reply cut off mid-way is finished by the next model, text kept on 
   assert.equal(shown, msg.content);
   assert.equal(msg.continuedFrom, "ChatGPT · gpt-x");
 });
+
+test("chat: when three models in a row stop mid-reply, the fourth still finishes it", async (t) => {
+  const cut = (name) => model(name, { cutCall: 0, cutAfterWords: 3 });
+  const or = { "z-ai/glm-5.3:free": cut("GLM"), "google/gemma-4:free": cut("Gemma"), "qwen/q:free": model("Qwen") };
+  const providers = {
+    openai: { ...cut("ChatGPT"), freshAccount: async (a) => a },
+    openrouter: { ...free(), listFreeModels: async () => Object.keys(or).map((id) => ({ id, name: id, tools: true })), stream: (a, req, o) => or[req.model].stream(a, req, o) },
+  };
+  const s = await start(providers);
+  t.after(() => s.app.close());
+  s.store.update((st) => (st.settings.backupCount = 3));
+  const events = (await (await s.post("/api/chat", { text: "hi" })).text()).trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(events.filter((e) => e.type === "handoff").length, 3);
+  assert.equal(events.at(-1).type, "done");
+  assert.match(events.at(-1).message.content, /Qwen finished the cut-off part/);
+});

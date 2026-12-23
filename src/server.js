@@ -203,7 +203,10 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     let carry = resume?.content || "";
     let carryLabel = resume?.label || "";
     let carryExtra = resume ? { provider: resume.provider, model: resume.model, tier: resume.tier } : {};
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // A model that ran out rests, so each retry reaches the next one and the engine says when
+    // none is left. Failures that don't rest a model end it after 3. The 20 is for connections
+    // that keep dropping, where models come back from their rest before the reply is done.
+    for (let turn = 0, stuck = 0; turn < 20 && stuck < 3; turn++) {
       let fresh = ""; // text from this attempt
       let shown = carry; // what the page shows so far
       let flushed = !carry;
@@ -257,6 +260,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       } catch (e) {
         if (controller.signal.aborted) return res.end();
         if (e.partial) {
+          if (!["limit", "auth", "transient"].includes(e.kind)) stuck++;
           if (!flushed) flush();
           if (shown) {
             carry = shown;

@@ -354,7 +354,8 @@ export class WorkRunner {
           if (content.trim()) add({ role: "assistant", content });
           if (signal.aborted) throw e;
           if (e.partial) {
-            if (++failures > 3) throw e;
+            // A model that ran out rests, so the next try reaches another one.
+            if (e.kind !== "limit" && ++failures > 3) throw e;
             emit({ type: "handoff", from: label, message: e.message, limit: e.kind === "limit" });
             if (content.trim()) add({ role: "user", note: true, content: "[Stayember: the message above was cut off there. Carry on with the work from that point, without repeating it.]" });
             continue;
