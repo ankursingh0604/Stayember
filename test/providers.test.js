@@ -329,9 +329,9 @@ test("Gemini's model list holds only chat models, with the billed ones last and 
   const ids = ["gemini-4-neon", "gemini-3.5-transcribe", "gemini-nano-banana-3", "gemini-robotics-er-2-preview", "gemini-3.5-flash-lite", "gemini-embedding-2", "gemma-4-31b-it"];
   const fetchImpl = async () => new Response(JSON.stringify({ data: ids.map((id) => ({ id: `models/${id}` })) }));
   assert.deepEqual(await listModels({ key: "k" }, { fetchImpl }), [
-    { id: "gemini-3.5-flash-lite", name: "gemini-3.5-flash-lite" },
-    { id: "gemma-4-31b-it", name: "gemma-4-31b-it" },
-    { id: "gemini-4-neon", name: "gemini-4-neon", billed: true },
+    { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite" },
+    { id: "gemma-4-31b-it", name: "Gemma 4 31B" },
+    { id: "gemini-4-neon", name: "Gemini 4 Neon", billed: true },
   ]);
 });
 

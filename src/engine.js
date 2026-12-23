@@ -326,7 +326,8 @@ export class Engine {
       .filter(([, until]) => until > now)
       .map(([key, until]) => ({ key, until }));
     const mainCooling = s.primary ? (s.cooldowns[s.primary.provider] || 0) > now : false;
-    return { onBackup: !!s.onBackup, mainCooling, cooling, lastUsed: s.lastUsed || null };
+    // Once the main model's rest is over, the next message goes to it again.
+    return { onBackup: !!s.onBackup && mainCooling, mainCooling, cooling, lastUsed: s.lastUsed || null };
   }
 
   // The request as this model should get it: attached files put in (long ones read

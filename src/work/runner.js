@@ -49,7 +49,7 @@ System: ${os.type()} ${os.release()}. Commands run in ${shellName()}. Today is $
 const keyOf = (t) => `${t.provider} ${t.model || ""}`;
 
 // For work picked up from Claude Code, where the latest request is already in the history.
-export const CARRY_ON = "[Stayember: Claude Code stopped here before the work was finished. Carry on with the user's latest request from where it stands. Files may have changed since, so read a file again before you change it. Don't redo finished parts, and don't repeat a command whose result is already above unless you need it again.]";
+export const CARRY_ON = "[Stayember: Claude Code stopped here before the work was finished. Carry on with the user's latest request from where it stands. Files may have changed since, so read a file again before you change it. Don't redo finished parts, and don't repeat a command whose result is already above unless you need it again. In your closing summary, say what you did yourself and don't claim what was done before.]";
 
 export class WorkRunner {
   constructor(store, engine, { files = null, now = () => Date.now() } = {}) {

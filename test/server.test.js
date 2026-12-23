@@ -28,6 +28,8 @@ test("chat in the app switches to a free model by itself", async (t) => {
   assert.equal(state.status.onBackup, true);
   assert.equal(state.activity[0].type, "switch");
   assert.equal(JSON.stringify(state).includes('"or"'), false, "keys never leave the server");
+  s.store.update((x) => (x.cooldowns.openai = Date.now() - 1));
+  assert.equal((await (await fetch(`${s.base}/api/state`)).json()).status.onBackup, false, "the main model's rest is over, so it answers next");
 });
 
 test("/v1/chat/completions needs the Stayember key", async (t) => {

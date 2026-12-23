@@ -1513,7 +1513,11 @@ async function renderPrimary() {
   modelSel.replaceChildren(el("option", { textContent: "Loading models…" }));
   try {
     const models = await modelsFor(provider);
-    modelSel.replaceChildren(...models.map((m) => el("option", { value: m.id, textContent: modelText(m), selected: state.primary?.model === m.id })));
+    modelSel.replaceChildren(...models.map((m) => {
+      const o = el("option", { value: m.id, textContent: modelText(m), selected: state.primary?.model === m.id });
+      o.dataset.name = m.name;
+      return o;
+    }));
     if (state.primary?.model == null && models[0]) {
       state = await api("/api/primary", { provider, model: models[0].id, name: models[0].name });
       renderAll();
@@ -1532,7 +1536,7 @@ $("#primary-provider").onchange = async (e) => {
 };
 $("#primary-model").onchange = async (e) => {
   const opt = e.target.selectedOptions[0];
-  state = await api("/api/primary", { provider: $("#primary-provider").value, model: opt.value, name: opt.textContent });
+  state = await api("/api/primary", { provider: $("#primary-provider").value, model: opt.value, name: opt.dataset.name || opt.textContent });
   $("#primary-logo").replaceChildren(logo(brandOf(state.primary.provider, state.primary.model), 32));
   renderAll();
   refreshChain();
@@ -1562,7 +1566,7 @@ async function renderBackups() {
     const main = p === state.primary?.provider;
     if (main && p !== "gemini") continue;
     try {
-      for (const m of (await modelsFor(p)).filter((m) => !main || m.id !== state.primary.model)) options.push({ value: `${p}|${m.id}`, label: `${state.accounts[p].name} · ${modelText(m)}`, name: m.name });
+      for (const m of (await modelsFor(p)).filter((m) => !main || m.id !== state.primary.model)) options.push({ value: `${p}|${m.id}`, label: m.name.startsWith(state.accounts[p].name) ? modelText(m) : `${state.accounts[p].name} · ${modelText(m)}`, name: m.name });
     } catch {}
   }
   // A saved backup whose model list couldn't be loaded stays chosen instead of turning into "Automatic".

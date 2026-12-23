@@ -217,6 +217,18 @@ test("sessions are found by the folder inside them, newest first", () => {
   assert.deepEqual(findSessions(base, { env: { CLAUDE_CONFIG_DIR: path.join(base, "none") } }), []);
 });
 
+test("a session started under another name for the folder is found too", () => {
+  const base = folder({ "shop/x": "", "other/x": "" });
+  const shop = path.join(base, "shop");
+  const link = path.join(base, "SHOPFO~1"); // stands in for a short Windows path
+  fs.symlinkSync(shop, link, "junction");
+  const config = tmpDir("stayember-claude-");
+  const s = stuck(link, { config }).save();
+  stuck(path.join(base, "other"), { config }).save();
+  assert.deepEqual(findSessions(shop, { env: s.env }).map((x) => x.id), [s.id]);
+  assert.deepEqual(foldersWithSessions(shop, { env: s.env }).map((x) => path.basename(x.path)), ["other"]);
+});
+
 test("an open Claude Code window is noticed, one that ended isn't", () => {
   const s = stuck(folder());
   const note = (pid) => {

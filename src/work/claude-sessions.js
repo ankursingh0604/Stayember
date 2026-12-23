@@ -80,17 +80,31 @@ function startedIn(file) {
   }
 }
 
+// A name that may come from a short Windows path, such as C:\Users\MYNAME~1\shop.
+const SHORT = /(^|-)[a-z0-9]{1,6}-\d(-|$)/i;
+
 // Sessions started in this folder, newest first. `cwd` is the folder as the user named it,
-// which can differ from the real one (a link, or /tmp on a Mac).
+// which can differ from the real one (a link, or /tmp on a Mac). Claude Code may have been
+// started by yet another name for it, so when needed the path inside the others is looked at.
 export function findSessions(root, { env = {}, cwd = root } = {}) {
-  return projectDirs(env)
-    .filter((d) => matches(d.name, root) || matches(d.name, cwd))
-    .flatMap((d) => sessionFiles(d.dir))
-    .filter((s) => {
-      const at = startedIn(s.file);
-      return at === null || same(real(at), root);
-    })
-    .sort((a, b) => b.at - a.at);
+  const dirs = projectDirs(env);
+  const named = dirs.filter((d) => matches(d.name, root) || matches(d.name, cwd));
+  const here = (list, unsure) =>
+    list
+      .flatMap((d) => sessionFiles(d.dir))
+      .filter((s) => {
+        const at = startedIn(s.file);
+        return at === null ? unsure : same(real(at), root);
+      });
+  const found = here(named, true);
+  // One look per folder is enough, as there can be a thousand sessions.
+  const others = dirs.filter((d) => {
+    if (named.includes(d) || (found.length && !(isWin && SHORT.test(d.name)))) return false;
+    const [newest] = sessionFiles(d.dir).sort((a, b) => b.at - a.at);
+    const at = newest && startedIn(newest.file);
+    return !!at && same(real(at), root);
+  });
+  return [...found, ...here(others, false)].sort((a, b) => b.at - a.at);
 }
 
 // Other folders with recent sessions, for someone who is in the wrong one.
