@@ -10,7 +10,6 @@ Stayember is a chat app for your computer that keeps working when your AI plan r
 - **Background tasks.** Hand over a whole job, such as "research these laptops and write a comparison". Stayember plans it, works through the steps and saves after each one. If every model is out, it waits and continues by itself.
 - **Reads almost any file.** PDF, Word, Excel, PowerPoint, photos, scans, audio, video, email, archives and code. Files are read on your computer first.
 - **Free backups.** Gemini, GLM, GPT-OSS and OpenRouter's free models on your own free accounts, or a model that runs on your computer and works offline.
-- **Chats that name themselves.** A new chat gets a short topic name after its first reply. API keys billed per use are never spent on this.
 - **Your old chats.** Import a ChatGPT or Claude export and carry on any conversation.
 - **Works in your folders.** Type `stayember` in a project folder and say what you want done. It reads, edits and runs commands there, and asks before every change.
 - **Private by design.** No server, no analytics. See [PRIVACY.md](PRIVACY.md).
@@ -155,15 +154,6 @@ ChatGPT and Claude plans are never used for these requests, because the provider
 | Finished tasks | the `tasks` folder beside it | the `tasks` folder beside it |
 
 Set `STAYEMBER_DATA_DIR` to use another folder. The data file holds your keys and sign-in tokens and isn't encrypted, so keep it private.
-
-## Known limits
-
-- The tests use fake models. Not every service has been tried live with every plan.
-- Sign in with ChatGPT is a preview and may change.
-- When a model fails halfway through a streamed reply to another app, that reply ends with an error and the app has to try again.
-- Password-protected files must be unlocked first.
-- Imported chats keep only their text.
-- Tasks do text work. They can't run code.
 
 ## For developers
 
