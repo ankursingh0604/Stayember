@@ -29,11 +29,14 @@ function lighten(m) {
 export function fitWork(messages, cap) {
   // The tool list and the answer need room as well.
   const max = { tokens: cap.tokens * 0.8 - 900, chars: cap.chars ? cap.chars * 0.8 - 3000 : Infinity };
+  // Counted once per message: a long session has thousands, and they are added up many times.
+  const costs = new Map();
   const over = (list) => {
     let t = 0;
     let c = 0;
     for (const m of list) {
-      const x = cost(m);
+      if (!costs.has(m)) costs.set(m, cost(m));
+      const x = costs.get(m);
       t += x.tokens;
       c += x.chars;
     }

@@ -675,6 +675,8 @@ ${c.bold("Work in a folder")}
                                     and asks before it changes one or runs a command
   stayember "fix the login page"    the same, starting with that request
   stayember -c                      carry on with your latest work in this folder
+  stayember pickup                  carry on a Claude Code session that stopped, for example
+                                    because your plan ran out
 
 ${c.bold("Chat")}
   stayember chat [--last]           chat without touching files; --last continues your latest chat
@@ -703,13 +705,14 @@ ${c.bold("Other")}
   stayember update                  get the newest version
   stayember uninstall               remove Stayember (your chats are kept)`;
 
-const startWork = (args) => cmdWork(args, { api, base: BASE, ensureServer, c, out, fail, version: VERSION, clock, soon, commands: { status: cmdStatus, use: cmdUse, effort: cmdEffort, models: cmdModels } });
+const startWork = (args, more = {}) => cmdWork(args, { ...more, api, base: BASE, ensureServer, c, out, fail, version: VERSION, clock, soon, commands: { status: cmdStatus, use: cmdUse, effort: cmdEffort, models: cmdModels } });
 
 async function main(argv) {
   const [cmd = "work", ...args] = argv;
   switch (cmd) {
     case "work": return startWork(args);
     case "-c": case "--continue": return startWork(argv);
+    case "pickup": return startWork(args, { pickup: true });
     case "chat": return cmdChat(args);
     case "ask": return cmdAsk(args);
     case "status": return cmdStatus();

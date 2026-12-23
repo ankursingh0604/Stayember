@@ -8,7 +8,7 @@ import { Engine, MAX_MODELS, PROVIDER_NAMES, defaultProviders, targetLabel, merg
 import { TaskRunner } from "./tasks.js";
 import { ProviderError, plainMessage } from "./errors.js";
 import { WorkRunner } from "./work/runner.js";
-import { TOOLS } from "./work/tools.js";
+import { TOOLS, locate } from "./work/tools.js";
 import { FileStore } from "./files/store.js";
 import { FREE, checkFree } from "./providers/free.js";
 import { EFFORTS } from "./providers/claudecode.js";
@@ -320,6 +320,8 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
   }
 
   // ---------------------------------------------------------------- work in a folder (the terminal)
+  const textOnly = (env) => Object.fromEntries(Object.entries(env && typeof env === "object" ? env : {}).filter(([, v]) => typeof v === "string"));
+
   async function handleWork(req, res, p, body) {
     // Claude Code asking whether it may use a tool. The secret belongs to one running request.
     if (p === "/api/work/hook") return json(res, 200, await work.fromHook(body));
@@ -330,13 +332,31 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     if (p === "/api/work/session") {
       const s = work.load(body.id);
       if (!s) return json(res, 404, { error: "That work is no longer saved." });
-      const talk = s.messages.filter((m) => !m.note && m.role !== "tool" && m.content?.trim()).slice(-4);
+      const talk = s.messages.filter((m) => !m.note && !m.check && m.role !== "tool" && m.content?.trim()).slice(-4);
       return json(res, 200, { id: s.id, title: s.title, talk: talk.map(({ role, content }) => ({ role, content })) });
     }
+    if (p === "/api/work/claude") {
+      // Claude Code sessions to pick up. Their full text stays here; the terminal shows a summary.
+      const { root } = work.open(String(body.cwd || ""));
+      const found = await work.claudeSessions(root, { env: textOnly(body.env), cwd: String(body.cwd), max: body.all ? 8 : 1 });
+      const sessions = found.sessions.map(({ id, at, asked, said, stopped, changed, left, open, already, messages }) => ({ id, at, asked: asked.slice(0, 2000), said: said.slice(-2000), stopped, changed: changed.map((f) => locate(root, f).shown), left, open, already, steps: messages.filter((m) => m.role === "tool").length }));
+      return json(res, 200, { ...found, sessions });
+    }
+    if (p === "/api/work/pickup") {
+      const { root } = work.open(String(body.cwd || ""));
+      const { session } = await work.pickUp(root, String(body.claudeId || ""), { env: textOnly(body.env), cwd: String(body.cwd) });
+      return json(res, 200, { id: session.id, title: session.title });
+    }
+    if (p === "/api/work/unchecked") {
+      const s = work.load(body.id);
+      return json(res, 200, { work: s && !work.turns.has(s.id) ? await work.unchecked(s) : null });
+    }
+    if (p === "/api/work/settle") return json(res, 200, work.settle(body.id, body.putBack === true));
     if (p !== "/api/work/run") return json(res, 404, { error: "Not found" });
 
     const text = String(body.text || "").trim();
-    if (!text) return json(res, 400, { error: "Say what to do." });
+    const { carryOn, check } = body; // go on with picked up work, or check what a backup did
+    if (!text && !((carryOn || check) && body.id)) return json(res, 400, { error: "Say what to do." });
     const { root } = work.open(String(body.cwd || ""));
     const session = body.id ? work.load(body.id) : work.create(root);
     if (!session || session.root !== root) return json(res, 404, { error: "That work belongs to another folder or is no longer saved." });
@@ -348,7 +368,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       if (choices.size > 50) choices.delete(choices.keys().next().value);
     }
     mine.auto.edits = body.autoEdits === true;
-    const env = Object.fromEntries(Object.entries(body.env && typeof body.env === "object" ? body.env : {}).filter(([, v]) => typeof v === "string"));
+    const env = textOnly(body.env);
 
     res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
     const controller = new AbortController();
@@ -358,7 +378,9 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     const beat = setInterval(() => res.write("\n"), 20_000);
     emit({ type: "start", id: session.id });
     try {
-      await work.run(session, text, { emit, signal: controller.signal, env, hookUrl: `http://127.0.0.1:${actualPort}/api/work/hook`, ...mine });
+      const opts = { emit, signal: controller.signal, env, hookUrl: `http://127.0.0.1:${actualPort}/api/work/hook`, ...mine };
+      if (check) await work.check(session, opts);
+      else await work.run(session, text, { ...opts, carryOn: !text });
     } catch (e) {
       if (!controller.signal.aborted) emit({ type: "error", message: e.message, kind: e.kind });
     } finally {

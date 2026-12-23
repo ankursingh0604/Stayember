@@ -19,6 +19,8 @@ const HELP = (c) => `${c.bold("While you work")}
   Ctrl+C             stop the current work, twice to leave
   /auto              change files without asking each time (commands still ask), again to turn off
   /undo              put back the files the last request changed
+  /pickup            carry on what you were doing in Claude Code in this folder
+  /review            what a backup did while your main model was out: have it checked, or undo it
   /new               start fresh      /history   earlier work here      /open <n>   carry on with it
   /status            which model is in use and what is resting
   /use <account> [model]   change the main model
@@ -82,7 +84,7 @@ class Input {
   }
 }
 
-export async function cmdWork(args, { api, base, ensureServer, c, out, fail, version, clock, soon, commands }) {
+export async function cmdWork(args, { api, base, ensureServer, c, out, fail, version, clock, soon, commands, pickup = false }) {
   await ensureServer();
   let key = "";
   try {
@@ -100,7 +102,8 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
 
   const cwd = process.cwd();
   const again = ["--continue", "-c", "--last"].includes(args[0]);
-  let first = (again ? args.slice(1) : args).join(" ").trim();
+  const picking = pickup ? args.join(" ").trim() : null; // words after "stayember pickup"
+  let first = pickup ? "" : (again ? args.slice(1) : args).join(" ").trim();
   let place = await call("open", { cwd });
   const input = new Input();
   const { rl } = input;
@@ -124,13 +127,13 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
   const [main, ...rest] = chain;
   out(c.dim(`${main.label}${rest.length ? `, then ${rest.map((t) => t.label).join(", ")} if it runs out` : ". No backup is connected, so work waits when it runs out"}`));
   if (main.provider === "local") out(c.yellow("The model on this computer is small and makes more mistakes with files. Check its changes closely"));
-  out(c.dim("Say what you want done. /help lists commands, Ctrl+C stops"));
+  if (!pickup) out(c.dim("Say what you want done. /help lists commands, Ctrl+C stops"));
 
   let id = null;
-  if (again) {
-    if (place.sessions.length) await show(place.sessions[0].id);
-    else out(c.dim("There is no earlier work in this folder, so this starts fresh"));
-  }
+  let queued = null; // something to do first, before the user types
+  let bell = null; // tells the user when the main model is back
+  let offered = ""; // what the user said "later" to
+  const leftover = again ? null : place.sessions.find((s) => s.unchecked?.some((k) => k !== `${main.provider} ${main.model || ""}`)); // a backup's work nobody looked at
   async function show(sid) {
     const s = await call("session", { id: sid });
     id = s.id;
@@ -139,6 +142,148 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
       out(`${m.role === "user" ? c.green("› ") : ""}${t.length > 500 ? `${t.slice(0, 500)}…` : t}`);
     }
     out(c.dim(`Carrying on with "${safe(s.title)}"`));
+  }
+
+  // ---------------------------------------------------------------- picking up from Claude Code
+  const short = (t, max) => {
+    const one = safe(t).replace(/\s+/g, " ").trim();
+    return one.length > max ? `${one.slice(0, max)}…` : one;
+  };
+  const when = (t) => {
+    const min = Math.round((Date.now() - t) / 60_000);
+    return min < 1 ? "just now" : min < 60 ? `${min} min ago` : min < 60 * 24 ? `${Math.round(min / 60)} h ago` : new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
+  };
+  const stopText = (s) =>
+    s.stopped.kind === "limit" ? `Claude's limit was reached${s.stopped.text ? ` (${short(s.stopped.text, 120)})` : ""}`
+    : s.stopped.kind === "error" ? `Claude stopped with an error (${short(s.stopped.text, 120)})`
+    : s.stopped.kind === "cut" ? "It stopped before Claude had finished"
+    : "Claude had finished its last reply";
+
+  // Finds the Claude Code session, shows what was understood of it and asks before going on.
+  // Returns true when there is work to carry on. words: what to do, if the user said it already.
+  async function pickUp(words = "") {
+    let { sessions, unread, elsewhere } = await call("claude", { cwd, env: process.env });
+    if (!sessions.length) {
+      fail(unread ? "Stayember couldn't read the Claude Code session in this folder. Start with your own words instead: run `stayember` and say what was being done" : "There is no Claude Code session in this folder");
+      if (elsewhere.length) out(`Recent ones are in:\n${elsewhere.map((e) => `  ${safe(e.path)}  ${c.dim(when(e.at))}`).join("\n")}\n${c.dim("Go into that folder and run stayember pickup there")}`);
+      return false;
+    }
+    let s = sessions[0];
+    let list = null;
+    for (;;) {
+      out(`\n${c.bold("Your Claude Code session")} ${c.dim(when(s.at))}`);
+      out(`  You asked    ${short(s.asked, 300)}`);
+      if (s.said) out(`  Claude said  ${short(s.said, 300)}`);
+      if (s.changed.length) out(`  Changed      ${s.changed.slice(0, 8).map(safe).join(", ")}${s.changed.length > 8 ? ` and ${s.changed.length - 8} more` : ""}`);
+      out(`  Stopped      ${stopText(s)}`);
+      const missing = [s.left.pictures && `${s.left.pictures} picture${s.left.pictures === 1 ? "" : "s"}`, s.left.keys && "passwords and keys"].filter(Boolean);
+      if (missing.length) out(c.dim(`  Left out     ${missing.join(", ")}`));
+      if (s.already) out(c.yellow(`You already picked this up. ${s.already.title ? `"${safe(s.already.title)}" goes` : "It goes"} on from where it stopped here`));
+      else out(c.dim(`The session goes to ${main.label}${rest.length ? `, and to ${rest.map((t) => t.label).join(", ")} if that is out` : ""}. Claude Code's own copy stays as it is`));
+
+      const more = list ? list.length > 1 : true;
+      const a = ((await input.next(`${c.yellow("Carry on with this?")} ${c.dim(`(y/n${more ? ", o = another session" : ""}, or type what to do)`)} `, { fresh: true })) ?? "n").trim();
+      if (/^n(o)?$/i.test(a)) return false;
+      if (/^o$/i.test(a) && more) {
+        list ||= (await call("claude", { cwd, env: process.env, all: true })).sessions;
+        if (list.length < 2) {
+          out(c.dim("There is no other session in this folder"));
+          continue;
+        }
+        list.forEach((x, i) => out(`${c.dim(String(i + 1).padStart(2))}  ${short(x.asked, 70)}  ${c.dim(when(x.at))}`));
+        const n = Number(((await input.next("Which one? ", { fresh: true })) || "").trim());
+        if (list[n - 1]) s = list[n - 1];
+        else out(c.yellow("There is no session with that number"));
+        continue;
+      }
+      if (!a) continue;
+      if (!/^y(es)?$/i.test(a)) words = a;
+      break;
+    }
+    // Claude Code can go on by itself at the reset. Two models changing the same files at once
+    // would ruin both pieces of work.
+    while (s.open) {
+      out(c.yellow("This session is still open in Claude Code, which may carry on by itself when the limit resets. Close it there first, so the two don't change the same files"));
+      const a = ((await input.next(`${c.yellow("Closed it?")} ${c.dim("(Enter = check again, s = go on anyway, n = stop)")} `, { fresh: true })) ?? "n").trim();
+      if (/^n(o)?$/i.test(a)) return false;
+      if (/^s$/i.test(a)) break;
+      const now = (await call("claude", { cwd, env: process.env, all: true })).sessions.find((x) => x.id === s.id);
+      if (now) s = now;
+    }
+    if (s.already) await show(s.already.id);
+    else ({ id } = await call("pickup", { cwd, claudeId: s.id, env: process.env }));
+    if (words) queued = { text: words };
+    else if (s.already) await review();
+    else if (s.stopped.kind) queued = { carryOn: true };
+    else out(c.dim("Say what you want done next"));
+    return true;
+  }
+
+  // ---------------------------------------------------------------- a backup's work
+  async function review({ asked = false } = {}) {
+    clearTimeout(bell);
+    if (asked && !id && leftover) await show(leftover.id);
+    const { work } = id ? await call("unchecked", { id }) : {};
+    if (!work) return asked ? out(c.dim("No backup has done anything here that is still unchecked")) : undefined;
+    const by = work.by.map(safe).join(" and ");
+    const did = [work.files.length && `changed ${work.files.length} file${work.files.length === 1 ? "" : "s"}`, work.commands.length && `ran ${work.commands.length} command${work.commands.length === 1 ? "" : "s"}`].filter(Boolean).join(" and ");
+    if (!asked) {
+      if (!work.ready) return waitForMain(work);
+      const same = JSON.stringify([work.files.map((f) => [f.shown, f.diff]), work.commands]);
+      if (same === offered) return;
+      offered = same;
+    }
+    say(`${c.magenta("◆")} ${work.ready ? `${work.main} is back. ` : ""}While your main model was out, ${by} ${did}`);
+    for (const f of work.files) out(`  ${safe(f.shown)}  ${f.gone ? c.red("deleted") : `${f.isNew ? `${c.green("new")} ` : ""}${c.green(`+${f.added}`)} ${c.red(`-${f.removed}`)}`}${f.changedSince ? c.dim("  changed again since") : ""}`);
+    for (const x of work.commands.slice(0, 10)) out(`  ${c.dim("$")} ${short(x, 100)}`);
+    if (work.commands.length > 10) out(c.dim(`  and ${work.commands.length - 10} more`));
+    if (!work.ready) out(c.dim(work.main ? `${work.main} is out${work.until ? ` until ${clock(work.until)}` : ""}, so it can't check this yet` : "Your main model isn't connected, so it can't check this"));
+    // Piped input holds the next requests, not an answer to a question nobody expected.
+    if (!asked && !tty) return out(c.dim("Type /review to have it checked"));
+    const choices = [work.ready && "y", work.files.length && "v = see changes", work.files.length && "u = undo them", "k = keep as is", "Enter = later"].filter(Boolean).join(", ");
+    for (;;) {
+      const raw = await input.next(`${c.yellow(work.ready ? "Have it checked?" : "What now?")} ${c.dim(`(${choices})`)} `, { fresh: true });
+      const a = (raw || "").trim();
+      if (/^v$/i.test(a) && work.files.length) {
+        for (const f of work.files) (out(`${c.cyan("●")} ${c.bold(safe(f.shown))}`), showDiff(f.diff, Infinity));
+        continue;
+      }
+      if (/^y(es)?$/i.test(a) && work.ready) return request("", { check: true });
+      if (/^k$/i.test(a)) return await call("settle", { id }), out(c.dim("Kept as it is"));
+      if (/^u$/i.test(a) && work.files.length) {
+        const r = await call("settle", { id, putBack: true });
+        if (r.restored.length) out(`${c.green("✓")} Put back ${r.restored.map(safe).join(", ")}`);
+        if (r.kept.length) out(c.yellow(`Left alone because it changed since: ${r.kept.map(safe).join(", ")}`));
+        if (work.commands.length) out(c.dim("What its commands did can't be undone here"));
+        return;
+      }
+      if (!a || /^(n|no|later)$/i.test(a)) {
+        out(c.dim("Type /review when you want to come back to this"));
+        return work.ready ? undefined : waitForMain(work);
+      }
+      // Anything longer is the next request, not an answer.
+      if (a.length > 2) return void input.queue.unshift(raw);
+    }
+  }
+
+  // Waits quietly at the prompt, then says once that the main model can check the work.
+  function waitForMain(work) {
+    if (!tty || !work.until) return;
+    const tick = async () => {
+      if (Date.now() < work.until) return void (bell = setTimeout(tick, Math.min(30_000, work.until - Date.now() + 500)).unref());
+      if (controller || !input.waiting) return;
+      const now = (await call("unchecked", { id }).catch(() => ({}))).work;
+      if (!now?.ready || controller || !input.waiting) return;
+      // Above the prompt, keeping what is typed so far. Drawing the prompt again first goes up
+      // as many lines as it had, so that many are added.
+      const { rows } = rl.getCursorPos();
+      readline.moveCursor(process.stdout, 0, -rows);
+      readline.cursorTo(process.stdout, 0);
+      readline.clearScreenDown(process.stdout);
+      out(`\n${c.magenta("◆")} ${now.main} should be back. Type /review to have it check what ${now.by.map(safe).join(" and ")} did${"\n".repeat(rows)}`);
+      rl.prompt(true);
+    };
+    tick();
   }
 
   // The window is remembered by the server, so "don't ask again" lasts until you leave.
@@ -256,13 +401,15 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
     if (error) throw error;
   }
 
-  async function request(words) {
+  // carryOn: go on with picked up work. check: the main model checks what a backup did.
+  async function request(words, { carryOn = false, check = false } = {}) {
+    clearTimeout(bell);
     controller = new AbortController();
     const { signal } = controller;
     let ended = false;
     busy("Thinking");
     try {
-      const res = await call("run", { cwd, id, text: words, window, autoEdits, env: process.env }, { signal });
+      const res = await call("run", { cwd, id, text: words, carryOn, check, window, autoEdits, env: process.env }, { signal });
       const gone = new AbortController(); // the server closed, so a question on screen has no one to answer to
       for await (const ev of events(res.body, gone)) {
         if (ev.type === "start") id = ev.id;
@@ -317,6 +464,7 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
       lineStart = true;
       controller = null;
     }
+    if (!check && id && !input.closed) await review();
   }
 
   // A word before the next request when the main model's plan is nearly used up. Said again only
@@ -344,6 +492,8 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
       autoEdits = !autoEdits;
       return out(autoEdits ? c.yellow("Changing files without asking. Commands still ask") : c.dim("Asking before every change"));
     }
+    if (cmd === "review") return review({ asked: true });
+    if (cmd === "pickup") return void (await pickUp(rest.join(" ").trim()));
     if (cmd === "undo") {
       const r = id ? await call("undo", { id }) : { restored: [], kept: [] };
       if (r.restored.length) out(`${c.green("✓")} Put back ${r.restored.map(safe).join(", ")}`);
@@ -358,7 +508,7 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
     }
     if (cmd === "open") {
       const s = (await call("open", { cwd })).sessions[Number(rest[0]) - 1];
-      return s ? show(s.id) : fail("No work with that number. See /history");
+      return s ? (await show(s.id), review()) : fail("No work with that number. See /history");
     }
     if (cmd === "file") return out(c.dim("Files in this folder don't need attaching. Just name the file"));
     if (commands[cmd]) return commands[cmd](rest);
@@ -369,7 +519,21 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
 
   try {
     let more = [];
-    while (!input.closed || input.queue.length || first) {
+    if (pickup) {
+      if (!(await pickUp(picking))) return;
+    } else if (again) {
+      if (place.sessions.length) await show(place.sessions[0].id);
+      else out(c.dim("There is no earlier work in this folder, so this starts fresh"));
+      if (id && !first) await review();
+    } else if (leftover && !first) out(c.dim(`Nobody has checked what a backup did in "${safe(leftover.title)}" yet. Type /review to look at it`));
+    while (!input.closed || input.queue.length || first || queued) {
+      if (queued) {
+        const { text: words = "", carryOn } = queued;
+        queued = null;
+        if (words) out(`${c.green("›")} ${safe(words)}`);
+        await request(words, { carryOn });
+        continue;
+      }
       let line = first;
       if (first) {
         out(`${c.green("›")} ${safe(first)}`);
@@ -394,6 +558,7 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
       }
     }
   } finally {
+    clearTimeout(bell);
     process.removeListener("SIGINT", onInt);
     leave();
   }

@@ -115,6 +115,7 @@ The installers add this command. If you run Stayember from the source code, run 
 stayember                          work in the folder you are in
 stayember "fix the login page"     the same, starting with that request
 stayember -c                       carry on with your latest work in this folder
+stayember pickup                   carry on a Claude Code session that stopped at its limit
 stayember chat                     chat without touching files
 stayember ask "question"           one reply, then exit
 stayember task "goal"              start a background task and follow it
@@ -131,6 +132,8 @@ Go to a project folder, type `stayember` and say what you want done.
 - **You approve everything.** Each change is shown as a diff and each command in full. Answer `y`, `n`, or type what to do instead. `a` stops it asking about file changes for this session. Commands always ask, unless you chose `a` for that exact command.
 - **Changes stay in the folder.** Files outside it can't be edited, and reading them asks first. A command you approve can do anything you could do yourself, so read it before you say yes.
 - **It carries on.** If your main model runs out half way, a backup gets the steps done so far and continues. If every model is out, the work waits in the open window and resumes by itself.
+- **It picks up Claude Code sessions.** `stayember pickup` in the same folder continues a session you started in Claude Code itself. It shows what it found and asks before it goes on. Your own session is only read, never changed.
+- **`/review`** shows what a backup did while your main model was out. When the main model is back it can check that work and fix it, or you can undo it or keep it.
 - **`/undo`** puts back the files the last request changed, until Stayember restarts. It can't undo what a command did.
 - **Project notes.** `STAYEMBER.md`, `AGENTS.md` or `CLAUDE.md` in the folder is read at the start.
 

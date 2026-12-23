@@ -200,7 +200,16 @@ export function fromClaudeTool(name, x = {}) {
   }
 }
 
-const plain = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p.text || "").join("\n") : "");
+export const plain = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p.text || "").join("\n") : "");
+
+// Claude Code numbers the lines of a file it reads. The other models' tools don't, and would
+// take the numbers for part of the file when they change it.
+export function withoutLineNumbers(text) {
+  const lines = text.split("\n");
+  const numbered = lines.map((l) => /^ *(\d+)(\t|→|$)/.exec(l));
+  if (!/\t|→/.test(lines[0]) || !numbered.every((m, i) => m && (i === 0 || Number(m[1]) === Number(numbered[i - 1][1]) + 1))) return text;
+  return lines.map((l, i) => l.slice(numbered[i][0].length)).join("\n");
+}
 
 // What Claude Code needs to be told: everything so far, or only what it hasn't seen when it
 // picks its own session up again.
@@ -209,6 +218,8 @@ export function toWorkPrompt(messages, resumed) {
   const last = turns.at(-1);
   const own = last?.role === "user" && !last.note;
   const before = own ? turns.slice(0, -1) : turns;
+  // Nothing happened since Claude itself stopped, apart from Stayember asking it to go on.
+  if (resumed && !own && turns.every((m) => m.note)) return "Carry on with the user's latest request from where the work stands. Files may have changed since. Don't redo finished parts.";
   const lines = before.map((m) => {
     if (m.role === "tool") return `Result: ${m.content}`;
     const calls = (m.tool_calls || []).map((tc) => `Did: ${tc.function.name} ${tc.function.arguments}`);
@@ -221,7 +232,8 @@ export function toWorkPrompt(messages, resumed) {
 
 // Working in the user's folder. Claude Code keeps its own tools and settings; a hook sends
 // every tool it wants to use to Stayember first, which asks the user.
-function workArgs(work, resume, stateDir) {
+// A session the user had with Claude Code itself is carried on in a copy, so theirs stays as it is.
+function workArgs(work, { resume, fork }, stateDir) {
   const node = (file, extra) => ({ type: "command", command: process.execPath, args: [file], ...extra });
   const file = path.join(stateDir, "stayember-work-settings.json");
   fs.writeFileSync(
@@ -234,7 +246,7 @@ function workArgs(work, resume, stateDir) {
       },
     }),
   );
-  return ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--include-hook-events", "--permission-mode", "default", "--settings", isWin ? `"${file}"` : file, ...(resume ? ["--resume", resume] : [])];
+  return ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--include-hook-events", "--permission-mode", "default", "--settings", isWin ? `"${file}"` : file, ...(resume ? ["--resume", resume, ...(fork ? ["--fork-session"] : [])] : [])];
 }
 
 export async function* stream(account, req, opts = {}) {
@@ -242,21 +254,28 @@ export async function* stream(account, req, opts = {}) {
   if (!canReportEffort(seenVersion || account.version)) {
     throw new ProviderError("rejected", 'Claude Code is too old to work in folders. Run "claude update".', { provider: "claude-code" });
   }
-  let resume = req.work.claude?.id;
-  try {
-    yield* once(account, { ...req, resume }, opts);
-  } catch (e) {
-    // Its saved session is gone (Claude Code tidies up old ones): start again with everything.
-    if (!resume || !/No conversation found/i.test(e.message)) throw e;
-    yield* once(account, req, opts);
+  const { id, fork, origin } = req.work.claude || {};
+  // Its saved session can be gone, as Claude Code tidies up old ones. Then the session the work
+  // was picked up from is used again, and without that it starts again with everything.
+  const ways = [
+    ...(id ? [{ resume: id, fork, unseen: req.work.unseen }] : []),
+    ...(origin && req.work.sinceOrigin ? [{ resume: origin.id, fork: true, unseen: req.work.sinceOrigin }] : []),
+    {},
+  ];
+  for (const [i, way] of ways.entries()) {
+    try {
+      return yield* once(account, { ...req, ...way }, opts);
+    } catch (e) {
+      if (i === ways.length - 1 || !/No conversation found/i.test(e.message)) throw e;
+    }
   }
 }
 
-async function* once(account, { model, messages, work, resume }, { signal, cwd, spawnImpl } = {}) {
+async function* once(account, { model, messages, work, resume, fork, unseen }, { signal, cwd, spawnImpl } = {}) {
   const workdir = work?.cwd || cwd || account.workdir;
   if (workdir) fs.mkdirSync(workdir, { recursive: true });
   if (work) fs.mkdirSync(account.workdir, { recursive: true });
-  const args = work ? workArgs(work, resume, account.workdir) : [
+  const args = work ? workArgs(work, { resume, fork }, account.workdir) : [
     "-p",
     "--output-format",
     "stream-json",
@@ -271,7 +290,7 @@ async function* once(account, { model, messages, work, resume }, { signal, cwd, 
     "WebSearch",
     "WebFetch",
   ];
-  const input = work ? { args: [], stdin: toWorkPrompt(resume ? work.unseen : messages, !!resume) } : toInput(messages);
+  const input = work ? { args: [], stdin: toWorkPrompt(resume ? unseen : messages, !!resume) } : toInput(messages);
   args.push(...input.args);
   if (model) args.push("--model", model);
   const effort = EFFORTS.includes(account.effort) ? account.effort : "";
@@ -321,7 +340,7 @@ async function* once(account, { model, messages, work, resume }, { signal, cwd, 
   let cut = false;
   let cutTimer;
 
-  const known = new Set(); // tool calls passed on, so their results are too
+  const known = new Map(); // tool calls passed on, so their results are too
   let buf = "";
   let finished = false;
   try {
@@ -390,13 +409,13 @@ async function* once(account, { model, messages, work, resume }, { signal, cwd, 
             cut = false;
           }
           const calls = blocks.filter((b) => b.type === "tool_use").map((b) => [b.id, fromClaudeTool(b.name, b.input)]).filter(([, t]) => t);
-          for (const [id] of calls) known.add(id);
+          for (const [id, t] of calls) known.set(id, t.name);
           const m = { role: "assistant", content: said };
           if (calls.length) m.tool_calls = calls.map(([id, t]) => ({ id, type: "function", function: { name: t.name, arguments: JSON.stringify(t.args) } }));
           if (m.content || calls.length) yield { type: "history", message: m };
         } else if (work && !ev.parent_tool_use_id && ev.type === "user" && Array.isArray(ev.message?.content)) {
           for (const b of ev.message.content) {
-            if (b.type === "tool_result" && known.has(b.tool_use_id)) yield { type: "history", message: { role: "tool", tool_call_id: b.tool_use_id, content: plain(b.content).slice(0, 16_000) || "(no output)" }, failed: !!b.is_error };
+            if (b.type === "tool_result" && known.has(b.tool_use_id)) yield { type: "history", message: { role: "tool", tool_call_id: b.tool_use_id, content: (known.get(b.tool_use_id) === "read_file" ? withoutLineNumbers(plain(b.content)) : plain(b.content)).slice(0, 16_000) || "(no output)" }, failed: !!b.is_error };
           }
         } else if (ev.type === "result") {
           if (ev.is_error) {

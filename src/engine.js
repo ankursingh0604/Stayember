@@ -253,6 +253,8 @@ export class Engine {
     const list = [];
     if (s.primary && s.accounts[s.primary.provider]) list.push({ ...s.primary, role: "main" });
     for (const b of await this.backups(!!request.tools?.length)) list.push({ ...b, role: "backup" });
+    // A check of the backups' work is for the main model alone.
+    if (request.mainOnly) list.splice(0, Infinity, ...list.filter((t) => t.role === "main"));
     const usable = request.external ? list.filter((t) => !PLAN_SIGN_INS.includes(t.provider)) : list;
     // Some connectors (Claude Code) can't serve another app's tool calls.
     // Work in a folder is different: Claude Code does it with its own tools. The free online
