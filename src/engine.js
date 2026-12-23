@@ -407,7 +407,9 @@ export class Engine {
     const limit = reasons.every((r) => r === "limit");
     const out = new ProviderError(
       "out",
-      `${limit ? "All your models are out of usage right now" : "None of your models can answer right now"}${lastError ? ` (last error: ${bare(lastError.message)})` : ""}.`,
+      /^Couldn't reach the service/.test(lastError?.message || "")
+        ? "Couldn't reach your models. Check your internet connection."
+        : `${limit ? "All your models are out of usage right now" : "None of your models can answer right now"}${lastError ? ` (last error: ${bare(lastError.message)})` : ""}.`,
       {},
     );
     out.limit = limit;
