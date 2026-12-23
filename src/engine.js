@@ -377,7 +377,7 @@ export class Engine {
           if (!started) {
             started = true;
             if (!quiet) this.noteServing(t, previous);
-            yield { type: "using", target: t, label: targetLabel(t), because: previous?.err.kind || skipped };
+            yield { type: "using", target: t, label: targetLabel(t), because: previous?.err.kind || skipped, ...(previous ? { insteadOf: targetLabel(previous.target) } : {}) };
             if (early) {
               if (!quiet) this.noteExact(early);
               yield early;
@@ -460,9 +460,13 @@ export class Engine {
     let target = null;
     let label = "";
     let exact = null;
+    let took = null; // the model that failed just before this one answered
     try {
       for await (const ev of this.run(request, opts)) {
-        if (ev.type === "using") ({ target, label } = ev);
+        if (ev.type === "using") {
+          ({ target, label } = ev);
+          if (ev.insteadOf) took = { label: ev.insteadOf, limit: ev.because === "limit" };
+        }
       else if (ev.type === "text") content += ev.text;
       else if (ev.type === "meta") exact = mergeExact(exact, ev);
       else if (ev.type === "tool") {
@@ -477,6 +481,6 @@ export class Engine {
       if (err.partial) Object.assign(err, { partialContent: content, partialLabel: label });
       throw err;
     }
-    return { content, tool_calls: tools.filter(Boolean), finish_reason: finish, target, label, exact };
+    return { content, tool_calls: tools.filter(Boolean), finish_reason: finish, target, label, exact, took };
   }
 }

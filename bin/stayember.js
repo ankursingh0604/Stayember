@@ -584,6 +584,9 @@ async function cmdTask(args, { watch = true } = {}) {
   else out(c.dim(`Follow it with: stayember watch ${task.id.slice(0, 8)}`));
 }
 
+// Everyone who wrote a part, in order.
+const wrote = (x) => (x.continuedFrom ? `${x.continuedFrom} → ${x.model}` : x.model);
+
 async function watchTask(id) {
   let seen = 0;
   let stop = false;
@@ -593,12 +596,12 @@ async function watchTask(id) {
     while (!stop) {
       const t = await api("GET", `/api/tasks/${id}`);
       for (const entry of t.log.slice(seen)) {
-        const handoff = /mid-reply|continued on|No model can answer|out of usage|Retrying on another/.test(entry.text);
+        const handoff = /mid-reply|took over|continued on|No model can answer|out of usage|Retrying on another/.test(entry.text);
         out(`${c.dim(clock(entry.at))} ${handoff ? c.yellow(entry.text) : entry.text}${entry.model ? c.dim(`  · ${entry.model}`) : ""}`);
       }
       seen = t.log.length;
       if (t.status === "done") {
-        out(`\n${c.bold("Result")}${t.result?.model ? c.dim(`  (finished by ${t.result.model})`) : ""}\n`);
+        out(`\n${c.bold("Result")}${t.result?.model ? c.dim(`  (written by ${wrote(t.result)})`) : ""}\n`);
         out(t.result?.content || "");
         if (t.file) out(c.dim(`\nSaved to ${t.file}`));
         return;
@@ -617,7 +620,7 @@ async function cmdShow(args) {
   await ensureServer();
   const t = await api("GET", `/api/tasks/${(await findTask(args[0])).id}`);
   out(`${c.bold(t.goal)}\n${STATUS_LOOK[t.status] || t.status}\n`);
-  t.steps.forEach((s, i) => out(`${s.status === "done" ? c.green("✓") : c.dim("○")} ${i + 1}. ${s.title}${s.model ? c.dim(`  · ${s.model}`) : ""}`));
+  t.steps.forEach((s, i) => out(`${s.status === "done" ? c.green("✓") : c.dim("○")} ${i + 1}. ${s.title}${s.model ? c.dim(`  · ${wrote(s)}`) : ""}`));
   if (t.result) out(`\n${c.bold("Result")}\n${t.result.content}`);
   if (t.file) out(c.dim(`\nSaved to ${t.file}`));
 }

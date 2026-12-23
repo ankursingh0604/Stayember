@@ -77,6 +77,9 @@ test("task: limit runs out between steps and mid-reply; backups carry on at once
   }
   assert.ok(done.log.some((l) => /ran out mid-reply/.test(l.text)));
   assert.ok(done.log.some((l) => /continued on/.test(l.text)));
+  // The log says who took over between steps too, and a shared step names both writers.
+  assert.ok(done.log.some((l) => /^Step 2: ChatGPT · gpt-x ran out, so GLM 5\.3 \(free\) took over\.$/.test(l.text)), JSON.stringify(done.log.map((l) => l.text)));
+  assert.deepEqual(done.steps.map((st) => st.continuedFrom), [undefined, undefined, "GLM 5.3 (free)", undefined]);
 });
 
 test("chat: a reply cut off mid-way is finished by the next model, text kept on screen", async (t) => {

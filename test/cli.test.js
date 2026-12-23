@@ -80,13 +80,13 @@ test("stayember task: follows a task to the end while ChatGPT runs out and backu
   assert.match(r.stdout, /Finished step 2: Part 2 +· GLM 5\.3 \(free\)/);
   assert.match(r.stdout, /ran out mid-reply\. Handing the same reply to the next model/);
   assert.match(r.stdout, /continued on Gemma 4 \(free\) from where GLM 5\.3 \(free\) stopped/);
-  assert.match(r.stdout, /Result +\(finished by Gemma 4 \(free\)\)/);
+  assert.match(r.stdout, /Result +\(written by Gemma 4 \(free\)\)/);
   assert.match(r.stdout, /Final report by Gemma\./);
 
   const list = await stayember(s.port, ["tasks"]);
   assert.match(list.stdout, /1 +done 4\/4 +Write a 4-part report/);
   const show = await stayember(s.port, ["show", "1"]);
-  assert.match(show.stdout, /✓ 3\. Part 3 +· Gemma 4 \(free\)/);
+  assert.match(show.stdout, /✓ 3\. Part 3 +· GLM 5\.3 \(free\) → Gemma 4 \(free\)/);
   const del = await stayember(s.port, ["delete", "1", "-y"]);
   assert.match(del.stdout, /Deleted/);
   assert.equal(s.store.state.tasks.length, 0);

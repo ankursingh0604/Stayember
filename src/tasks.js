@@ -204,11 +204,15 @@ export class TaskRunner {
     for (;;) {
       const t = this.get(id);
       if (!t || t.status !== "running") return null;
-      const carry = t.carry?.what === what ? t.carry : null;
+      const carry = t.carry?.what === what ? { writers: [t.carry.label], ...t.carry } : null; // older versions saved no list
       try {
         const r = await this.ask(id, carry ? continuationMessages(messages, carry.text) : messages, signal);
+        if (r.took) this.note(id, `${what}: ${r.took.label} ${r.took.limit ? "ran out" : "didn't answer"}, so ${r.label} took over.`, r.label, r.target);
         if (carry) {
           r.content = joinContinuation(carry.text, r.content);
+          // Everyone who wrote a part before, in order.
+          const before = carry.writers.at(-1) === r.label ? carry.writers.slice(0, -1) : carry.writers;
+          if (before.length) r.continuedFrom = before.join(" → ");
           this.note(id, `${what}: continued on ${r.label} from where ${carry.label} stopped.`, r.label, r.target);
         }
         this.edit(id, (t) => delete t.carry);
@@ -218,7 +222,9 @@ export class TaskRunner {
         if (signal.aborted) return null;
         if (err.partial && err.partialContent) {
           const text = (carry?.text ? joinContinuation(carry.text, err.partialContent) : err.partialContent);
-          this.edit(id, (t) => (t.carry = { what, text, label: err.partialLabel || "the model" }));
+          const label = err.partialLabel || "the model";
+          const writers = carry?.writers || [];
+          this.edit(id, (t) => (t.carry = { what, text, label, writers: writers.at(-1) === label ? writers : [...writers, label] }));
           this.note(id, `${what}: ${err.partialLabel || "the model"} ${err.kind === "limit" ? "ran out" : "stopped"} mid-reply. Handing the same reply to the next model to finish.`);
           continue;
         }
@@ -300,13 +306,13 @@ export class TaskRunner {
           { role: "system", content: SYSTEM },
           {
             role: "user",
-            content: `Task:\n${task().goal}\n\nPlan:\n${plan}\n\nWork done so far:\n${workSoFar(task().steps) || "(nothing yet)"}\n\nNow do step ${i + 1}: ${step.title}\n${step.instructions}\n\nWrite the complete result of this step.`,
+            content: `Task:\n${task().goal}\n\nPlan:\n${plan}\n\nWork done so far:\n${workSoFar(task().steps) || "(nothing yet)"}\n\nNow do step ${i + 1}: ${step.title}\n${step.instructions}\n\nWrite the complete result of this step, and only of this step: the earlier ones are saved already, so don't repeat them.`,
           },
         ],
         signal,
         (r) => {
           this.edit(id, (t) => {
-            Object.assign(t.steps[i], { status: "done", output: r.content, model: r.label, provider: r.target?.provider, modelId: r.target?.model, exact: r.exact || null });
+            Object.assign(t.steps[i], { status: "done", output: r.content, model: r.label, provider: r.target?.provider, modelId: r.target?.model, exact: r.exact || null, ...(r.continuedFrom ? { continuedFrom: r.continuedFrom } : {}) });
             t.attempts = 0;
           });
           this.note(id, `Finished step ${i + 1}: ${step.title}`, r.label, r.target);
@@ -329,7 +335,7 @@ export class TaskRunner {
         signal,
         (r) => {
           this.edit(id, (t) => {
-            t.result = { content: r.content, model: r.label, provider: r.target?.provider, modelId: r.target?.model, exact: r.exact || null };
+            t.result = { content: r.content, model: r.label, provider: r.target?.provider, modelId: r.target?.model, exact: r.exact || null, ...(r.continuedFrom ? { continuedFrom: r.continuedFrom } : {}) };
             t.status = "done";
             t.attempts = 0;
           });

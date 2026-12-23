@@ -174,6 +174,8 @@ function notice(text, isError = false) {
 // Any click whose request fails says so instead of doing nothing.
 addEventListener("unhandledrejection", (e) => e.reason?.message && notice(e.reason.message, true));
 
+// Everyone who wrote a part of a step or a result, in order.
+const wrote = (x) => (x.continuedFrom ? `${x.continuedFrom} → ${x.model}` : x.model);
 const modelText = (m) => (m.billed ? `${m.name} (needs billing)` : m.name);
 async function modelsFor(provider) {
   if (modelCache.has(provider)) return modelCache.get(provider);
@@ -1129,7 +1131,7 @@ async function renderTaskDetail() {
         "li",
         { className: `tl${done ? " done" : ""}${now ? " now" : ""}` },
         node,
-        el("div", { className: "tl-body" }, el("div", { className: "tl-title", textContent: s.title }), el("div", { className: "tl-meta", textContent: done ? `Done · ${[s.model, exactText(s.exact)].filter(Boolean).join(" · ")}` : now ? "Working…" : "Queued" }), more),
+        el("div", { className: "tl-body" }, el("div", { className: "tl-title", textContent: s.title }), el("div", { className: "tl-meta", textContent: done ? `Done · ${[wrote(s), exactText(s.exact)].filter(Boolean).join(" · ")}` : now ? "Working…" : "Queued" }), more),
       );
     }),
   );
@@ -1139,7 +1141,7 @@ async function renderTaskDetail() {
         const r = el("div", { className: "result rich" });
         r.innerHTML = md(t.result.content);
         r.dataset.scroll = "result";
-        return el("div", {}, r, el("div", { className: "result-meta" }, logo(brandOf(t.result.provider, t.result.modelId, t.result.model), 16), `Written by ${[t.result.model, exactText(t.result.exact)].filter(Boolean).join(" · ")}`, t.file ? ` · saved to ${t.file}` : ""));
+        return el("div", {}, r, el("div", { className: "result-meta" }, logo(brandOf(t.result.provider, t.result.modelId, t.result.model), 16), `Written by ${[wrote(t.result), exactText(t.result.exact)].filter(Boolean).join(" · ")}`, t.file ? ` · saved to ${t.file}` : ""));
       })()
     : null;
   const log = el("ul", { className: "terminal" }, t.log.length ? null : el("li", { className: "dim", textContent: "No activity yet, waiting for its turn…" }), ...t.log.slice().reverse().slice(0, 60).map((l) => el("li", {}, el("span", { className: "t", textContent: clock(l.at) }), el("span", { textContent: `${plain(l.text)}${l.model ? ` (${l.model})` : ""}` }))));
