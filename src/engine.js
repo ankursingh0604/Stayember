@@ -273,7 +273,7 @@ export class Engine {
         return;
       } catch (error) {
         if (signal?.aborted) throw error;
-        const err = error instanceof ProviderError ? error : new ProviderError("other", error.message, { provider: t.provider });
+        const err = error instanceof ProviderError ? error : new ProviderError("other", error.message === "fetch failed" ? "couldn't reach the service, check your internet connection" : error.message, { provider: t.provider });
         if (["limit", "auth", "transient"].includes(err.kind)) this.coolDown(t, err);
         if (started) {
           // Part of the reply was already sent; the caller retries, and the retry skips this model.

@@ -108,7 +108,7 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
   out(`${c.magenta("◆ Stayember")} ${c.dim(`v${version}`)}  ${c.dim(safe(place.root))}`);
   if (!place.trusted) {
     out(place.broad
-      ? c.yellow("\nThis folder holds much more than one project. It's better to go into a project folder first, for example: cd Documents\\my-project")
+      ? c.yellow("\nThis folder holds much more than one project. It's better to go into a project folder first, for example: cd ") + c.yellow(path.join("Documents", "my-project"))
       : "\nStayember will read files in this folder and send what it reads to your AI models.\nIt asks before it changes a file or runs a command. Only say yes if you trust what is in here.");
     const a = await input.next(`Work here? ${c.dim("(y/n)")} `, { fresh: true });
     if (!/^y(es)?$/i.test((a || "").trim())) return leave();
