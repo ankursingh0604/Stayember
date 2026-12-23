@@ -108,7 +108,12 @@ export function joinContinuation(cutOff, after) {
   }
   if (/\s$/.test(before)) {
     const text = rest.replace(/^[ \t]+/, "");
-    if (/^[.,;:!?)\]]+(\s|$)/.test(text)) return before.trimEnd() + text;
+    if (/^[.,;:!?)\]]+(\s|$)/.test(text)) {
+      const kept = before.trimEnd();
+      // The next model went on with a sentence that had ended: one mark, not two.
+      if (/[.!?…]$/.test(kept) && /^[.,;:]/.test(text)) return /^[,;:]/.test(text) && /[^.]\.$/.test(kept) ? kept.slice(0, -1) + text : before + text.replace(/^[.,;:]+\s*/, "");
+      return kept + text;
+    }
     return /^\n/.test(text) ? before.trimEnd() + text : before + text;
   }
   const needsSpace = rest === after && /^[A-Za-z0-9]/.test(rest);

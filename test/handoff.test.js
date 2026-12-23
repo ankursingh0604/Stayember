@@ -144,6 +144,9 @@ test("a reply cut off inside a word is joined without a gap or a repeat", () => 
   assert.equal(joinContinuation("it sweeps past the", "past a mariner"), "it sweeps past a mariner");
   assert.equal(joinContinuation("a list\n- One\n- Tw", "- Two"), "a list\n- One\n- Two");
   assert.equal(joinContinuation("the sea and", ", at night, the shore"), "the sea, at night, the shore");
+  assert.equal(joinContinuation("dangerous water.\n\n**", ", with white for safe"), "dangerous water, with white for safe");
+  assert.equal(joinContinuation("dangerous water. Sailors", ". Ships know"), "dangerous water. Ships know");
+  assert.equal(joinContinuation("is it safe? Sailors", ", then"), "is it safe? then");
   assert.equal(joinContinuation("open the file", ".env now"), "open the .env now");
   assert.equal(joinContinuation("it ends here.", "here.\n\nNext"), "it ends here.\n\nNext");
   assert.equal(joinContinuation("it ends here. Bu", "\n\nNext"), "it ends here.\n\nNext");
