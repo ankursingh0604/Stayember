@@ -17,6 +17,7 @@ import { zai, groq, FREE_ORDER } from "./providers/free.js";
 import path from "node:path";
 import { attachFiles, capacity } from "./files/prompt.js";
 import { fitWork } from "./work/fit.js";
+import { fitLevel, knownLevels } from "./effort.js";
 
 export const PROVIDER_NAMES = {
   openai: "ChatGPT",
@@ -113,6 +114,49 @@ export class Engine {
     }
     if (provider === "claude-code") return { ...acct, effort: this.settings.claudeEffort || "", workdir: path.join(this.store.dir, "claude-work") };
     return acct;
+  }
+
+  // The effort levels a model takes. ChatGPT, the Claude API and OpenRouter report them with
+  // their model lists, which are kept for an hour; the rest come from the table in effort.js.
+  async effortLevels(t) {
+    if (t.provider === "claude-code") return claudecode.EFFORTS;
+    if (["openai", "anthropic", "openrouter"].includes(t.provider)) {
+      const list = await this.modelList(t.provider);
+      // No model picked on the Claude API means its default model.
+      const model = t.model || (t.provider === "anthropic" ? anthropic.DEFAULT_MODEL : "");
+      const levels = list?.find((m) => m.id === model)?.levels;
+      if (levels) return levels;
+    }
+    return knownLevels(t.provider, t.model);
+  }
+
+  async modelList(provider) {
+    const acct = this.store.state.accounts[provider];
+    const known = (this.lists ||= new Map()).get(provider);
+    const id = acct?.subject || acct?.key;
+    if (known && known.id === id && this.now() < known.until) return known.list;
+    const entry = { id, until: this.now() + 60 * MIN };
+    let timer;
+    const late = new Promise((resolve) => (timer = setTimeout(resolve, 4000, null)));
+    const load = (async () => {
+      const list = provider === "openrouter" ? await this.providers.openrouter.listFreeModels() : await this.providers[provider].listModels(await this.account(provider));
+      entry.until = this.now() + 60 * MIN;
+      return list;
+    })().catch(() => ((entry.until = this.now() + MIN), null)); // try again in a minute
+    entry.list = Promise.race([load, late]).then((list) => {
+      clearTimeout(timer);
+      if (!list) entry.until = this.now() + MIN;
+      return list;
+    });
+    this.lists.set(provider, entry);
+    return entry.list;
+  }
+
+  // The level this model runs on next: the one picked for its account, fitted to the model.
+  // "" leaves it to the service.
+  async effortFor(t) {
+    const picked = this.settings.efforts?.[t.provider];
+    return picked ? fitLevel(picked, await this.effortLevels(t)) : "";
   }
 
   // Free backups that need no account: the free online model (once the user turns it
@@ -246,7 +290,9 @@ export class Engine {
       let started = false;
       let early = null; // details reported before the first text; not a started reply yet
       try {
-        const acct = await this.account(t.provider);
+        let acct = await this.account(t.provider);
+        // Other apps keep the service's own effort; Claude Code's comes with its account.
+        if (!request.external && t.provider !== "claude-code") acct = { ...acct, effort: await this.effortFor(t) };
         const { topic, external, ...rest } = request;
         const prep = this.prepare(t, acct, request, signal);
         let step;

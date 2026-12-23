@@ -160,7 +160,7 @@ async function sendChat(text, conversationId, { signal, files } = {}) {
       else if (ev.type === "reset") note(c.yellow("⚡ That model stopped before writing anything. Trying the next one…"));
       else if (ev.type === "done") {
         if (!atLineStart) write("\n");
-        if (exact) note(c.dim(`  ${[exact.model, exact.effort && `${exact.effort} effort`].filter(Boolean).join(" · ")}`));
+        if (exact) note(c.dim(`  ${[exact.model, exact.effort && `${["on", "off"].includes(exact.effort) ? `thinking ${exact.effort}` : `${exact.effort} effort`}`].filter(Boolean).join(" · ")}`));
         result = { ok: true, message: ev.message };
       } else if (ev.type === "error") {
         note(c.red(`✗ ${ev.message}`) + (ev.nextTryAt ? c.dim(`  (next try at ${clock(ev.nextTryAt)})`) : ""));
@@ -237,7 +237,7 @@ const REPL_HELP = `${c.bold("In chat")}
   /history         recent chats      /open <n>   continue chat n
   /status          main model, backups and cooldowns
   /use <account> [model]   change the main model
-  /effort [level]  how hard Claude thinks: default, low, medium, high, xhigh, max
+  /effort [level]  how hard the main model thinks (without a level: shows what it takes)
   /task <goal>     start a background task (keeps going when limits run out)
   /tasks           list tasks
   /quit            leave (background tasks keep running)`;
@@ -387,12 +387,18 @@ async function cmdUse(args) {
 
 async function cmdEffort(args) {
   await ensureServer();
+  const main = async () => (await api("GET", "/api/chain")).chain.find((t) => t.role === "main");
+  let t = await main();
+  if (!t) return fail("Connect a model first, for example: stayember connect gemini");
+  if (!t.levels.length) return out(`${t.label} has no effort setting`);
   if (args[0]) {
     const level = args[0].toLowerCase();
-    await api("POST", "/api/settings", { claudeEffort: level === "default" ? "" : level });
+    if (level !== "default" && !t.levels.includes(level)) return fail(`${t.label} takes: default, ${t.levels.join(", ")}`);
+    await api("POST", "/api/settings", { effort: { provider: t.provider, level: level === "default" ? "" : level } });
+    t = await main();
   }
-  const { settings } = await api("GET", "/api/state");
-  out(`${args[0] ? c.green("✓ ") : ""}Claude effort: ${settings.claudeEffort || "default (Claude Code's own setting)"}`);
+  out(`${args[0] ? c.green("✓ ") : ""}${t.label} ${t.levels.includes("on") ? "thinking" : "effort"}: ${t.effort || "default (the model's own setting)"}`);
+  if (!args[0]) out(c.dim(`  Choose from: default, ${t.levels.join(", ")}`));
 }
 
 // ------------------------------------------------------------------ connecting
@@ -675,7 +681,7 @@ ${c.bold("Accounts and models")}
   stayember status                  failover chain and cooldowns
   stayember models [account]        models you can use
   stayember use <account> [model]   set the main model
-  stayember effort [level]          Claude effort: default, low, medium, high, xhigh, max
+  stayember effort [level]          how hard the main model thinks; on its own, shows its levels
 
 ${c.bold("Other")}
   stayember import <export.zip>     bring chats over from ChatGPT or Claude

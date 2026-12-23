@@ -4,6 +4,7 @@
 import crypto from "node:crypto";
 import { ProviderError, errorFromResponse } from "../errors.js";
 import { streamChatCompletions } from "./chatcompletions.js";
+import { SWITCH, asSent, cleanLevels } from "../effort.js";
 
 const BASE = "https://openrouter.ai/api/v1";
 
@@ -19,6 +20,12 @@ function rank(id) {
   return i === -1 ? PREFERRED.length : i;
 }
 
+// Levels where the model has them, thinking on or off where it only has that.
+function levelsOf(m) {
+  if (m.supported_parameters?.includes("reasoning_effort") && m.reasoning?.supported_efforts) return cleanLevels(m.reasoning.supported_efforts);
+  return m.supported_parameters?.includes("reasoning") && m.reasoning?.mandatory === false ? SWITCH : [];
+}
+
 export function pickFreeModels(data) {
   return (data || [])
     .filter((m) => typeof m.id === "string" && m.id.endsWith(":free"))
@@ -32,6 +39,7 @@ export function pickFreeModels(data) {
       context: m.context_length || null,
       vision: !!m.architecture?.input_modalities?.includes("image"),
       tools: Array.isArray(m.supported_parameters) ? m.supported_parameters.includes("tools") : null,
+      levels: levelsOf(m),
     }))
     .sort((a, b) => rank(a.id) - rank(b.id) || (b.context || 0) - (a.context || 0) || a.name.localeCompare(b.name));
 }
@@ -56,8 +64,10 @@ export async function* stream(account, req, opts) {
   if (!req.model?.endsWith(":free")) {
     throw new ProviderError("rejected", "Only free models can be used as a backup.", { provider: "openrouter" });
   }
+  const { effort } = account;
+  const effortBody = { reasoning: effort === "on" ? { enabled: true } : { effort: asSent(effort) } };
   yield* streamChatCompletions(
-    { url: `${BASE}/chat/completions`, key: account.key, provider: "openrouter", extraHeaders: { "X-Title": "Stayember" }, ...req },
+    { url: `${BASE}/chat/completions`, key: account.key, provider: "openrouter", extraHeaders: { "X-Title": "Stayember" }, effort, effortBody, ...req },
     opts,
   );
 }

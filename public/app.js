@@ -82,19 +82,25 @@ function modelName(id) {
   return m ? `Claude ${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id;
 }
 const EFFORTS = [
-  ["", "Default", "Whatever Claude Code itself is set to"],
-  ["low", "Low", "Fastest, uses the least of your plan"],
+  ["", "Default", "The model's own setting"],
+  ["off", "Off", "Answers right away, without thinking first"],
+  ["on", "On", "Thinks before it answers"],
+  ["minimal", "Minimal", "Barely thinks, quickest"],
+  ["low", "Low", "Quick, uses the least"],
   ["medium", "Medium", "Balanced"],
   ["high", "High", "Thinks more"],
   ["xhigh", "Extra high", "For hard problems"],
-  ["max", "Max", "Slowest, uses the most of your plan"],
+  ["max", "Max", "Slowest, uses the most"],
 ];
 const effortName = (level) => EFFORTS.find(([id]) => id === level)?.[1] || level;
-// What a reply really ran on, as reported by Claude Code (not what Stayember asked for).
-const exactText = (x) => [x?.model && modelName(x.model), x?.effort && `${effortName(x.effort)} effort`].filter(Boolean).join(" · ");
-function exactNode(x) {
+const isSwitch = (levels) => !!levels?.includes("on"); // thinking on or off, no levels
+const effortWord = (levels, level) => `${isSwitch(levels) ? "Thinking" : "Effort"}: ${effortName(level || "")}`;
+const usedEffort = (level) => (level === "on" || level === "off" ? `Thinking ${level}` : `${effortName(level)} effort`);
+// What a reply ran on: reported by Claude Code, or the level the service accepted.
+const exactText = (x) => [x?.model && modelName(x.model), x?.effort && usedEffort(x.effort)].filter(Boolean).join(" · ");
+function exactNode(x, provider) {
   const text = exactText(x);
-  return text ? el("span", { className: "exact", textContent: text, title: `Reported by Claude Code: ${[x.model, x.effort && `effort ${x.effort}`].filter(Boolean).join(", ")}` }) : null;
+  return text ? el("span", { className: "exact", textContent: text, title: provider === "claude-code" ? `Reported by Claude Code: ${[x.model, x.effort && `effort ${x.effort}`].filter(Boolean).join(", ")}` : "What this reply was set to" }) : null;
 }
 
 // Labels and one-line messages end without a full stop, including those from the server.
@@ -280,9 +286,9 @@ function cdRing(key, until) {
 // What the last reply really ran on is a separate, labelled line.
 function chainFacts(n) {
   const facts = [];
-  if (n.provider === "claude-code") facts.push(el("span", { className: "exact", textContent: `Effort: ${effortName(state.settings.claudeEffort || "")}` }));
+  if (n.levels?.length) facts.push(el("span", { className: "exact", textContent: effortWord(n.levels, n.effort) }));
   const last = exactText(n.exact);
-  if (last) facts.push(el("span", { className: "exact last", textContent: `Last reply: ${last}`, title: "Reported by Claude Code for the latest reply (a new effort applies from your next message)" }));
+  if (last) facts.push(el("span", { className: "exact last", textContent: `Last reply: ${last}`, title: "What the latest reply ran on (a new setting applies from your next message)" }));
   return facts;
 }
 
@@ -514,7 +520,7 @@ function assistantNode(m, streaming = false) {
       { className: "content" },
       el("div", { className: "meta-line" }, el("span", { className: "who", textContent: m.continuedFrom ? `${m.continuedFrom} → ${m.label}` : m.label || "Stayember" }), tier ? el("span", { className: `tag ${tier}`, textContent: tier }) : null),
       body,
-      streaming ? null : el("div", { className: "msg-foot" }, m.stopped ? el("span", { className: "exact", textContent: m.failed ? "Cut short" : "Stopped early" }) : null, exactNode(m.exact), el("div", { className: "msg-tools" }, copy, m.failed ? retryButton() : null)),
+      streaming ? null : el("div", { className: "msg-foot" }, m.stopped ? el("span", { className: "exact", textContent: m.failed ? "Cut short" : "Stopped early" }) : null, exactNode(m.exact, m.provider), el("div", { className: "msg-tools" }, copy, m.failed ? retryButton() : null)),
     ),
   );
 }
@@ -906,37 +912,43 @@ function renderModelChip() {
   const text = !name ? state.accounts[p.provider].name : name.toLowerCase().includes(brand.toLowerCase()) ? name : `${brand} · ${name}`;
   chip.replaceChildren(logo(brandOf(p.provider, p.model), 24), el("span", { className: "name", textContent: text }), el("span", { className: "caret", textContent: "▾" }));
 }
-// effort picker (Claude plan only: other providers don't use Claude Code's levels)
+// effort picker: the levels the main model takes, or thinking on and off. Models with neither
+// don't get one.
+const mainNode = () => chain.find((n) => n.role === "main" && n.provider === state.primary?.provider && (n.model || "") === (state.primary?.model || ""));
 function renderEffortChip() {
   const chip = $("#effort-chip");
-  chip.hidden = state.primary?.provider !== "claude-code" || !state.accounts["claude-code"].connected;
+  const main = mainNode();
+  chip.hidden = !main?.levels?.length;
   if (chip.hidden) $("#effort-menu").hidden = true;
-  chip.replaceChildren(el("span", { className: "name", textContent: `Effort: ${effortName(state.settings.claudeEffort || "")}` }), el("span", { className: "caret", textContent: "▾" }));
+  else chip.replaceChildren(el("span", { className: "name", textContent: effortWord(main.levels, main.effort) }), el("span", { className: "caret", textContent: "▾" }));
 }
 $("#effort-chip").onclick = (e) => {
   e.stopPropagation();
   $("#model-menu").hidden = true;
   const menu = $("#effort-menu");
   if (!menu.hidden) return (menu.hidden = true);
-  const current = state.settings.claudeEffort || "";
+  const main = mainNode();
+  if (!main?.levels?.length) return;
+  const claude = main.provider === "claude-code";
+  const current = main.effort || "";
   menu.replaceChildren(
-    el("div", { className: "pop-group", textContent: "Claude effort" }),
-    ...EFFORTS.map(([id, name, sub]) => {
+    el("div", { className: "pop-group", textContent: `${BRANDS[brandOf(main.provider, main.model)]} ${isSwitch(main.levels) ? "thinking" : "effort"}` }),
+    ...EFFORTS.filter(([id]) => !id || main.levels.includes(id)).map(([id, name, sub]) => {
       const on = id === current;
       const item = el("button", { type: "button", className: `pop-item${on ? " on" : ""}` }, el("span", {}, name, el("span", { className: "sub", textContent: sub })), on ? el("span", { className: "check", textContent: "✓" }) : null);
       item.onclick = async () => {
         menu.hidden = true;
         try {
-          state = await api("/api/settings", { claudeEffort: id });
+          state = await api("/api/settings", { effort: { provider: main.provider, level: id } });
           renderAll();
-          renderChain();
+          await refreshChain();
         } catch (err) {
           notice(err.message, true);
         }
       };
       return item;
     }),
-    el("div", { className: "pop-note", textContent: "Applies from your next message, in chats and agent tasks\nIf a model doesn't have the level you pick, Claude Code uses the closest lower one\nThe line under each reply shows what was really used" }),
+    el("div", { className: "pop-note", textContent: `Applies from your next message, in chats and agent tasks${claude ? "\nIf a model doesn't have the level you pick, Claude Code uses the closest lower one" : ""}\nThe line under each reply shows what was used` }),
   );
   menu.hidden = false;
 };
@@ -1810,6 +1822,7 @@ async function refreshChain() {
     // Keep showing the last known order.
   }
   renderChain();
+  renderEffortChip();
   renderTelemetry();
 }
 

@@ -2,6 +2,7 @@
 // other apps). Uses the official Anthropic SDK.
 import Anthropic from "@anthropic-ai/sdk";
 import { ProviderError } from "../errors.js";
+import { LEVELS, SWITCH } from "../effort.js";
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
 // Models that accept the server-side refusal fallback ("default" routing).
@@ -52,7 +53,10 @@ export async function listModels(account, { makeClient } = {}) {
   try {
     const client = clientFor(account.key, makeClient);
     const models = [];
-    for await (const m of client.models.list()) models.push({ id: m.id, name: m.display_name || m.id });
+    for await (const m of client.models.list()) {
+      const can = m.capabilities?.effort;
+      models.push({ id: m.id, name: m.display_name || m.id, levels: can?.supported ? LEVELS.filter((l) => can[l]?.supported) : m.capabilities?.thinking?.types?.enabled?.supported ? SWITCH : [] });
+    }
     // Put the default model first.
     models.sort((a, b) => (b.id === DEFAULT_MODEL) - (a.id === DEFAULT_MODEL));
     return models;
@@ -121,17 +125,31 @@ export function toMessagesRequest(messages, tools, toolChoice) {
   return req;
 }
 
+// Older models think or don't, and refuse to go on after a tool call made while thinking
+// unless they get that thinking back, which Stayember doesn't keep.
+function effortFields(effort, messages) {
+  if (!effort) return {};
+  if (effort === "off") return { thinking: { type: "disabled" } };
+  if (effort !== "on") return { output_config: { effort } };
+  return messages.some((m) => m.tool_calls?.length) ? {} : { thinking: { type: "enabled", budget_tokens: 16_000 } };
+}
+
 const STOP = { tool_use: "tool_calls", max_tokens: "length" };
 
 export async function* stream(account, { model, messages, tools, toolChoice }, { makeClient, signal } = {}) {
   const client = clientFor(account.key, makeClient);
-  const params = { model: model || DEFAULT_MODEL, max_tokens: 64000, ...toMessagesRequest(messages, tools, toolChoice) };
+  const params = { model: model || DEFAULT_MODEL, max_tokens: 64000, ...toMessagesRequest(messages, tools, toolChoice), ...effortFields(account.effort, messages) };
   try {
     const s = SERVER_FALLBACK_MODELS.has(params.model)
       ? client.beta.messages.stream({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" }, { signal })
       : client.messages.stream(params, { signal });
+    let told = !params.output_config && !params.thinking;
     const toolIndex = new Map(); // content block index -> tool call index
     for await (const event of s) {
+      if (!told) {
+        told = true;
+        yield { type: "meta", effort: account.effort };
+      }
       if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
         const index = toolIndex.size;
         toolIndex.set(event.index, index);

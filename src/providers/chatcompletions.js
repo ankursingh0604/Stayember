@@ -7,6 +7,7 @@
 //   { type: "finish", reason }                       ("stop" | "tool_calls" | "length")
 import { ProviderError, errorFromResponse } from "../errors.js";
 import { readSSE } from "../sse.js";
+import { asSent, refusesEffort } from "../effort.js";
 
 // Internal messages already use the chat-completions shape; keep only known fields.
 // Gemini signs its tool calls and refuses a conversation where a signature is missing, so
@@ -31,7 +32,7 @@ export function toChatMessages(messages, { signed = false } = {}) {
 }
 
 export async function* streamChatCompletions(
-  { url, key, provider, model, messages, tools, toolChoice, extraHeaders = {}, extraBody = {} },
+  { url, key, provider, model, messages, tools, toolChoice, extraHeaders = {}, extraBody = {}, effort, effortBody },
   { fetchImpl = fetch, signal } = {},
 ) {
   const body = { ...extraBody, model, messages: toChatMessages(messages, { signed: provider === "gemini" && /^gemini/.test(model || "") }), stream: true };
@@ -39,13 +40,22 @@ export async function* streamChatCompletions(
     body.tools = tools;
     if (toolChoice) body.tool_choice = toolChoice;
   }
-  const res = await fetchImpl(url, {
-    method: "POST",
-    signal,
-    headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), "Content-Type": "application/json", ...extraHeaders },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw await errorFromResponse(res, provider);
+  const post = (extra) =>
+    fetchImpl(url, {
+      method: "POST",
+      signal,
+      headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), "Content-Type": "application/json", ...extraHeaders },
+      body: JSON.stringify({ ...body, ...extra }),
+    });
+  let res = await post(effort ? effortBody || { reasoning_effort: asSent(effort) } : {});
+  if (!res.ok) {
+    const err = await errorFromResponse(res, provider);
+    if (!effort || !refusesEffort(res.status, err.message)) throw err;
+    effort = "";
+    res = await post({});
+    if (!res.ok) throw await errorFromResponse(res, provider);
+  }
+  if (effort) yield { type: "meta", effort };
   let finish = null;
   let done = false;
   let count = 0; // for services that send whole tool calls without numbering them

@@ -21,7 +21,7 @@ const HELP = (c) => `${c.bold("While you work")}
   /new               start fresh      /history   earlier work here      /open <n>   carry on with it
   /status            which model is in use and what is resting
   /use <account> [model]   change the main model
-  /effort [level]    how hard Claude thinks
+  /effort [level]    how hard the main model thinks
   /quit              leave
 
 ${c.bold("When asked")}
@@ -267,7 +267,7 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
           else if (ev.type === "note") say(c.yellow(ev.text));
           else if (ev.type === "done") {
             ended = true;
-            const by = ev.exact && [ev.exact.model, ev.exact.effort && `${ev.exact.effort} effort`].filter(Boolean).join(" · ");
+            const by = ev.exact && [ev.exact.model, ev.exact.effort && `${["on", "off"].includes(ev.exact.effort) ? `thinking ${ev.exact.effort}` : `${ev.exact.effort} effort`}`].filter(Boolean).join(" · ");
             if (ev.changed.length) say(c.green(`✓ Changed ${ev.changed.map(safe).join(", ")}`) + c.dim("  /undo puts it back"));
             if (by) say(c.dim(`  ${by}`));
           } else if (ev.type === "error") {

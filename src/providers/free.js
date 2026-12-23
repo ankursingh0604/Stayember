@@ -8,6 +8,7 @@
 import { ProviderError } from "../errors.js";
 import { streamChatCompletions } from "./chatcompletions.js";
 import { fitPrompt } from "./online.js";
+import { asSent } from "../effort.js";
 
 export const FREE = {
   gemini: {
@@ -40,7 +41,15 @@ export async function* streamFree(provider, account, req, opts) {
     throw new ProviderError("rejected", "Only free models can be used as a backup.", { provider });
   }
   const messages = p.maxPrompt ? fitPrompt(req.messages, p.maxPrompt) : req.messages;
-  yield* streamChatCompletions({ url: `${p.url}/chat/completions`, key: account.key, provider, ...req, messages }, opts);
+  const { effort } = account;
+  // With a level set, Groq's Qwen would write its thinking into the reply itself.
+  const effortBody =
+    provider === "zai"
+      ? { thinking: { type: effort === "off" ? "disabled" : "enabled" } }
+      : req.model.startsWith("qwen/")
+        ? { reasoning_effort: asSent(effort), reasoning_format: "hidden" }
+        : undefined;
+  yield* streamChatCompletions({ url: `${p.url}/chat/completions`, key: account.key, provider, effort, effortBody, ...req, messages }, opts);
 }
 
 // Tries the key with one tiny real question per model, so "connected" means it answers.

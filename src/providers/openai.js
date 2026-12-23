@@ -7,6 +7,7 @@
 import crypto from "node:crypto";
 import { ProviderError, errorFromResponse, kindFromStatus } from "../errors.js";
 import { readSSE } from "../sse.js";
+import { asSent, cleanLevels, refusesEffort } from "../effort.js";
 
 export const ISSUER = "https://auth.openai.com";
 export const AUTHORIZE_URL = `${ISSUER}/api/accounts/authorize`;
@@ -247,7 +248,11 @@ export async function listModels(account, { fetchImpl = fetch } = {}) {
   const body = await res.json();
   return (body.models || [])
     .filter((m) => m.visibility === "list")
-    .map((m) => ({ id: m.slug, name: m.display_name || m.slug }));
+    .map((m) => ({
+      id: m.slug,
+      name: m.display_name || m.slug,
+      ...(Array.isArray(m.supported_reasoning_levels) ? { levels: cleanLevels(m.supported_reasoning_levels.map((l) => l?.effort)) } : {}),
+    }));
 }
 
 // Convert internal (chat-completions style) messages to Responses API input.
@@ -298,16 +303,25 @@ export function textOf(content) {
 }
 
 export async function* stream(account, { model, messages, tools, toolChoice }, { fetchImpl = fetch, signal } = {}) {
-  const res = await fetchImpl(`${RESOURCE}/responses`, {
-    method: "POST",
-    signal,
-    headers: { Authorization: `Bearer ${account.access_token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, ...toResponsesRequest(messages, tools, toolChoice), store: false, stream: true }),
-  });
+  const post = (extra) =>
+    fetchImpl(`${RESOURCE}/responses`, {
+      method: "POST",
+      signal,
+      headers: { Authorization: `Bearer ${account.access_token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model, ...toResponsesRequest(messages, tools, toolChoice), ...extra, store: false, stream: true }),
+    });
+  let { effort } = account;
+  let res = await post(effort ? { reasoning: { effort: asSent(effort) } } : {});
   if (!res.ok) {
-    const err = await errorFromResponse(res, "openai");
-    throw err.code ? errorForCode(err.code, err.message, err.status) : err;
+    let err = await errorFromResponse(res, "openai");
+    if (effort && refusesEffort(res.status, err.message)) {
+      effort = "";
+      res = await post({});
+      err = res.ok ? null : await errorFromResponse(res, "openai");
+    }
+    if (err) throw err.code ? errorForCode(err.code, err.message, err.status) : err;
   }
+  if (effort) yield { type: "meta", effort };
   let completed = false;
   const toolIndex = new Map(); // output_index -> tool call index
   for await (const { data } of readSSE(res.body)) {

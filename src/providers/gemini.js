@@ -16,5 +16,8 @@ export async function listModels(account, { fetchImpl = fetch } = {}) {
 }
 
 export function stream(account, req, opts) {
-  return streamChatCompletions({ url: `${BASE}/chat/completions`, key: account.key, provider: "gemini", ...req }, opts);
+  const { effort } = account;
+  // Gemma only knows thinking on or off, by these names.
+  const effortBody = /^gemma/.test(req.model || "") ? { reasoning_effort: effort === "off" ? "minimal" : "high" } : undefined;
+  return streamChatCompletions({ url: `${BASE}/chat/completions`, key: account.key, provider: "gemini", effort, effortBody, ...req }, opts);
 }

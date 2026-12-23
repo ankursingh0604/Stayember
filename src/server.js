@@ -12,6 +12,7 @@ import { TOOLS } from "./work/tools.js";
 import { FileStore } from "./files/store.js";
 import { FREE, checkFree } from "./providers/free.js";
 import { EFFORTS } from "./providers/claudecode.js";
+import { isLevel } from "./effort.js";
 import { buildCatalog } from "./catalog.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -691,7 +692,14 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
         if (body.claudeEffort !== undefined && body.claudeEffort !== "" && !EFFORTS.includes(body.claudeEffort)) {
           return json(res, 400, { error: `Effort must be one of: ${EFFORTS.join(", ")}, or empty for Claude Code's own setting.` });
         }
+        // The same setting for any other account: { effort: { provider, level } }
+        const pick = body.effort;
+        if (pick !== undefined && (!Object.hasOwn(PROVIDER_NAMES, pick?.provider || "") || (pick.level !== "" && !(pick.provider === "claude-code" ? EFFORTS.includes(pick.level) : isLevel(pick.level))))) {
+          return json(res, 400, { error: "That effort level doesn't exist." });
+        }
         store.update((s) => {
+          if (pick?.provider === "claude-code") s.settings.claudeEffort = pick.level;
+          else if (pick) s.settings.efforts = { ...s.settings.efforts, [pick.provider]: pick.level };
           if (body.claudeEffort !== undefined) s.settings.claudeEffort = body.claudeEffort;
           for (const k of ["backupCount", "retryMainMinutes", "backupCooldownMinutes"]) {
             const v = Number(body[k]);
@@ -745,6 +753,13 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
           active: !!st.lastUsed && st.lastUsed.provider === t.provider && (st.lastUsed.model || "") === (t.model || ""),
         }));
         for (const t of chain) if (t.active && st.lastUsed.exact) t.exact = st.lastUsed.exact;
+        // What each model can be set to, and what its next message runs on.
+        await Promise.all(
+          chain.map(async (t) => {
+            t.levels = await engine.effortLevels(t);
+            t.effort = t.provider === "claude-code" ? st.settings.claudeEffort || "" : await engine.effortFor(t);
+          }),
+        );
         return json(res, 200, { chain, autoBackups: !(st.backups || []).length });
       }
 
