@@ -11,6 +11,7 @@ import zlib from "node:zlib";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { download } from "../src/files/media.js";
 import { rtf } from "../src/files/office.js";
 import { FileStore } from "../src/files/store.js";
 import { Engine } from "../src/engine.js";
@@ -251,4 +252,28 @@ test("a picture in a rich text file that can't be read is mentioned", () => {
   assert.equal(r.images.length, 1);
   assert.equal(r.status, "partial");
   assert.deepEqual(r.notes, ["1 picture inside the document could not be read."]);
+});
+
+test("a download that drops carries on from where it stopped, and two readers share it", async (t) => {
+  const data = crypto.randomBytes(400_000);
+  const asked = [];
+  const server = http.createServer((req, res) => {
+    asked.push(req.headers.range || "all");
+    const from = Number(/bytes=(\d+)/.exec(req.headers.range || "")?.[1] || 0);
+    res.writeHead(from ? 206 : 200, { "Content-Length": data.length - from, ETag: '"v1"' });
+    if (asked.length < 3) res.write(data.subarray(from, from + 150_000), () => setTimeout(() => res.destroy(), 50));
+    else res.end(data.subarray(from));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stayember-dl-"));
+  const file = path.join(dir, "model");
+  const url = `http://127.0.0.1:${server.address().port}/m`;
+  const waits = [5, 5, 5];
+  await Promise.all([download(url, file, null, { waits }), download(url, file, null, { waits })]);
+  assert.ok(fs.readFileSync(file).equals(data));
+  assert.equal(asked.length, 3, asked.join(" "));
+  assert.match(asked[1], /^bytes=[1-9]\d*-$/);
+  server.close();
+  await assert.rejects(download(`http://127.0.0.1:1/m`, path.join(dir, "x"), null, { waits: [1] }), /stopped partway\. Check your internet connection/);
 });

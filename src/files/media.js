@@ -76,21 +76,47 @@ export function toolsDir() {
   return process.env.STAYEMBER_TOOLS_DIR || path.join(defaultDataDir(), "tools");
 }
 
-async function download(url, file, onPct) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Unreadable(`the speech model couldn't be downloaded (${res.status}). Try again later`);
-  const total = Number(res.headers.get("content-length")) || 0;
+// A long download often drops partway, so it carries on from where it stopped, a few times.
+// Two recordings attached together share one download.
+const downloads = new Map();
+export function download(url, file, onPct, { waits = [1000, 3000, 8000, 15_000] } = {}) {
+  if (!downloads.has(file)) downloads.set(file, fetchFile(url, file, onPct, waits).finally(() => downloads.delete(file)));
+  return downloads.get(file);
+}
+async function fetchFile(url, file, onPct, waits) {
+  const part = `${file}.part`;
   let got = 0;
+  let total = 0;
+  let tag = "";
   let shown = -1;
-  const body = Readable.fromWeb(res.body);
-  body.on("data", (d) => {
-    got += d.length;
-    const pct = total ? Math.floor((got / total) * 100) : 0;
-    if (pct !== shown) onPct?.((shown = pct));
-  });
-  await pipeline(body, fs.createWriteStream(`${file}.part`));
-  if (total && got !== total) throw new Unreadable("the speech model download was cut off. Attach the file again to retry");
-  fs.renameSync(`${file}.part`, file);
+  for (let tries = 0; ; tries++) {
+    try {
+      const res = await fetch(url, got ? { headers: { Range: `bytes=${got}-`, ...(tag ? { "If-Range": tag } : {}) } } : {});
+      if (!res.ok) {
+        res.body?.cancel().catch(() => {});
+        throw Object.assign(new Unreadable(`the speech model couldn't be downloaded (error ${res.status}). Try again later`), { final: res.status < 500 && res.status !== 429 });
+      }
+      if (res.status !== 206) got = 0; // the whole file again
+      total = got + (Number(res.headers.get("content-length")) || 0);
+      tag = /^"/.test(res.headers.get("etag") || "") ? res.headers.get("etag") : "";
+      const body = Readable.fromWeb(res.body);
+      body.on("data", (d) => {
+        got += d.length;
+        const pct = total ? Math.floor((got / total) * 100) : 0;
+        if (pct !== shown) onPct?.((shown = pct));
+      });
+      const start = got;
+      await pipeline(body, fs.createWriteStream(part, start ? { flags: "r+", start } : {}));
+      if (total && got !== total) throw new Error("cut off");
+      return fs.renameSync(part, file);
+    } catch (e) {
+      if (e.code === "ENOSPC") throw new Unreadable("there isn't enough free space on this computer for the speech model, which needs about 1 GB while it's set up");
+      if (e.final || tries >= waits.length) throw e instanceof Unreadable ? e : new Unreadable("the speech model download stopped partway. Check your internet connection and attach the file again");
+      // What reached the disk counts, not what was received.
+      got = fs.existsSync(part) && got ? fs.statSync(part).size : 0;
+      await new Promise((resolve) => setTimeout(resolve, waits[tries]));
+    }
+  }
 }
 
 // "small" understands about 100 languages well and fits in 8 GB of memory; "base" is for smaller computers.
@@ -106,12 +132,15 @@ async function speechModel(progress) {
       const pack = path.join(toolsDir(), `whisper-${name}.tar.bz2`);
       if (!fs.existsSync(pack)) await download(`${MODELS}/sherpa-onnx-whisper-${name}.tar.bz2`, pack, (p) => progress?.(`Downloading the speech model, one time only (${p}%)`));
       progress?.("Unpacking the speech model");
-      await unpackTo(pack, dir, Object.values(files)); // the tokens file is written last
-      fs.rmSync(pack, { force: true });
+      try {
+        await unpackTo(pack, dir, Object.values(files)); // the tokens file is written last
+      } finally {
+        fs.rmSync(pack, { force: true }); // a damaged one is fetched again next time
+      }
     }
   } catch (e) {
     if (e instanceof Unreadable) throw e;
-    throw new Unreadable(`the speech model couldn't be set up (${e.cause?.code || e.message}). It needs the internet once`);
+    throw new Unreadable("the speech model couldn't be set up. Attach the file again to retry");
   }
   return { ...Object.fromEntries(Object.entries(files).map(([k, f]) => [k, path.join(dir, f)])), vad };
 }
