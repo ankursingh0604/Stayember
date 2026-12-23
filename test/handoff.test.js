@@ -5,11 +5,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
+import { ProviderError } from "../src/errors.js";
+import { joinContinuation } from "../src/engine.js";
+import { readSSE } from "../src/sse.js";
+import { streamChatCompletions } from "../src/providers/chatcompletions.js";
 import { connectedStore, streamingModel as model, freeList as free, sleep } from "./helpers.js";
 
 async function start(providers) {
   const store = connectedStore();
   const app = createApp({ store, providers, port: 0, autoStartTasks: false });
+  app.engine.pause = async () => {};
   const port = await app.listen(0);
   const base = `http://127.0.0.1:${port}`;
   const post = (p, body) => fetch(base + p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -58,7 +63,7 @@ test("task: limit runs out between steps and mid-reply; backups carry on at once
   // GLM's part 2 prompt included ChatGPT's part 1 (the context moved over).
   assert.match(seen.find((c) => c.name === "GLM" && /Now do step 2/.test(c.last)).last, /Part 1 written by ChatGPT/);
   // Gemma was handed GLM's half-written part 3 and asked to finish it.
-  const handoff = seen.find((c) => c.name === "Gemma" && /Continue it exactly/.test(c.last));
+  const handoff = seen.find((c) => c.name === "Gemma" && /Carry on from exactly/.test(c.last));
   assert.equal(handoff.prev.content, "Part 3 written by"); // GLM ran out after 4 words
   // "Instantly": the whole job, both switches included, took well under a second of
   // Stayember's own time (the fake models stream for about 5 ms a word).
@@ -106,4 +111,103 @@ test("chat: when three models in a row stop mid-reply, the fourth still finishes
   assert.equal(events.filter((e) => e.type === "handoff").length, 3);
   assert.equal(events.at(-1).type, "done");
   assert.match(events.at(-1).message.content, /Qwen finished the cut-off part/);
+});
+
+// A model that answers with these pieces, one list for each call. An Error ends the call.
+function scripted(calls) {
+  let n = 0;
+  return {
+    listModels: async () => [],
+    async *stream() {
+      for (const piece of calls[Math.min(n++, calls.length - 1)]) {
+        if (piece instanceof Error) throw piece;
+        yield { type: "text", text: piece };
+      }
+      yield { type: "finish", reason: "stop" };
+    },
+  };
+}
+const dropped = () => new ProviderError("transient", "Claude Code stopped (exit 1).", {});
+const events = async (res) => (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+
+test("a reply cut off inside a word is joined without a gap or a repeat", () => {
+  assert.equal(joinContinuation("the lamp. These heavy len", "lamp. These heavy lenses turn"), "the lamp. These heavy lenses turn");
+  assert.equal(joinContinuation("the lamp turns.\n\nThese heavy", "lamp turns. These heavy lenses"), "the lamp turns.\n\nThese heavy lenses");
+  assert.equal(joinContinuation("one two three four ", "two three four five"), "one two three four five");
+  assert.equal(joinContinuation("ends here.", "of it ends here.\n\nNext part"), "ends here. of it ends here.\n\nNext part"); // not a repeat of the end
+  assert.equal(joinContinuation("and it ends here.", "it ends here.\n\nNext part"), "and it ends here.\n\nNext part");
+  assert.equal(joinContinuation("cat", "catalog"), "cat catalog");
+});
+
+test("chat: when every model's connection drops, the reply is still finished, and says who wrote it", async (t) => {
+  const providers = {
+    openai: { ...scripted([["The lamp turns. These heavy len", dropped()], ["here These heavy lenses float on mercury."]]), freshAccount: async (a) => a },
+    openrouter: { ...free(), ...scripted([["turns. These heavy lenses are here", dropped()]]) },
+  };
+  const s = await start(providers);
+  t.after(() => s.app.close());
+  s.store.update((st) => (st.settings.backupCount = 1));
+  const ev = await events(await s.post("/api/chat", { text: "hi" }));
+  const last = ev.at(-1);
+  assert.equal(last.type, "done", JSON.stringify(last));
+  assert.equal(ev.filter((e) => e.type === "delta").map((e) => e.text).join(""), last.message.content);
+  assert.ok(last.message.content.startsWith("The lamp turns. These heavy lenses are here"));
+  assert.equal(last.message.continuedFrom, "ChatGPT · gpt-x → GLM 5.3 (free)");
+  assert.equal(last.message.label, "ChatGPT · gpt-x");
+  assert.ok(!s.store.state.cooldowns.openai, "it answered, so it no longer rests");
+  assert.ok(!s.store.state.activity.some((a) => /\.\)|\.\./.test(a.text)));
+});
+
+test("chat: a model that keeps dropping gets two more goes, then the reply stops with the right words", async (t) => {
+  let calls = 0;
+  const providers = {
+    openai: { listModels: async () => [], freshAccount: async (a) => a, async *stream() { calls++; yield { type: "text", text: `Part ${calls} of this ` }; throw dropped(); } },
+    openrouter: { ...free(), listFreeModels: async () => [] },
+  };
+  const s = await start(providers);
+  t.after(() => s.app.close());
+  const last = (await events(await s.post("/api/chat", { text: "hi" }))).at(-1);
+  assert.equal(calls, 3);
+  assert.equal(last.type, "error");
+  assert.match(last.message, /^None of your models can answer right now/);
+  assert.match(last.kept.content, /Part 1 of this Part 2 of this Part 3 of this/);
+});
+
+test("a stream that ends without a line break keeps its last line", async () => {
+  const read = async (chunks) => {
+    const out = [];
+    for await (const { data } of readSSE(chunks)) out.push(data);
+    return out;
+  };
+  assert.deepEqual(await read(["data: a\n\ndata: [DONE]"]), ["a", "[DONE]"]);
+  assert.deepEqual(await read(["data: a\r\n\r\ndata: b\r"]), ["a", "b"]);
+  const body = 'data: {"choices":[{"delta":{"content":"All of it"}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}';
+  const got = [];
+  for await (const ev of streamChatCompletions({ url: "http://x", provider: "gemini", model: "m", messages: [] }, { fetchImpl: async () => new Response(body) })) got.push(ev);
+  assert.deepEqual(got, [{ type: "text", text: "All of it" }, { type: "finish", reason: "stop" }]);
+});
+
+test("Gemini's own error at the end of a cut reply is read, and a busy model is tried again", async (t) => {
+  const busy = '[{\n  "error": {\n    "code": 503,\n    "message": "This model is currently experiencing high demand.",\n    "status": "UNAVAILABLE"\n  }\n}\n]';
+  const body = `data: {"choices":[{"delta":{"content":"Half of"}}]}\n\n${busy}`;
+  await assert.rejects(
+    async () => {
+      for await (const _ of streamChatCompletions({ url: "http://x", provider: "gemini", model: "m", messages: [] }, { fetchImpl: async () => new Response(body) }));
+    },
+    (e) => e.kind === "transient" && e.status === 503 && /high demand/.test(e.message),
+  );
+  // Busy before it wrote anything, twice, with no other model connected.
+  let calls = 0;
+  const waits = [];
+  const providers = {
+    openai: { listModels: async () => [], freshAccount: async (a) => a, async *stream() { if (++calls < 3) throw new ProviderError("transient", "high demand", { status: 503 }); yield { type: "text", text: "Here it is" }; yield { type: "finish", reason: "stop" }; } },
+    openrouter: { ...free(), listFreeModels: async () => [] },
+  };
+  const s = await start(providers);
+  t.after(() => s.app.close());
+  s.app.engine.pause = async (ms) => waits.push(ms);
+  const last = (await events(await s.post("/api/chat", { text: "hi" }))).at(-1);
+  assert.equal(last.type, "done");
+  assert.equal(last.message.content, "Here it is");
+  assert.deepEqual(waits, [2000, 8000]);
 });

@@ -93,7 +93,7 @@ test("a step cut off mid-reply is finished by the next model from where it stopp
   const handoff = fake.calls.find((c) => c.provider === "openrouter");
   assert.equal(handoff.messages.at(-2).role, "assistant");
   assert.equal(handoff.messages.at(-2).content, "The first half of step one,");
-  assert.match(handoff.messages.at(-1).content, /Continue it exactly from where it stops/);
+  assert.match(handoff.messages.at(-1).content, /Carry on from exactly where it stops/);
   assert.equal(cur.carry, undefined);
 });
 

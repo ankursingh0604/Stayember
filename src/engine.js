@@ -40,6 +40,7 @@ export const PLAN_SIGN_INS = ["openai", "claude-code"];
 export const BUILT_IN = ["local"];
 
 const MIN = 60_000;
+const AGAIN_AFTER = [2000, 8000];
 
 // A time for the activity log. Limits can reset days later, so other days are named.
 export function whenText(t, now = Date.now()) {
@@ -63,17 +64,30 @@ export function mergeExact(exact, { model, effort }) {
 
 // When a model stops mid-reply, the next model gets the text so far and this request.
 export const CONTINUE_PROMPT =
-  "Your previous reply (above) was cut off because that model ran out of usage. Continue it exactly from where it stops: do not repeat anything already written and do not add an introduction. Start with the very next words.";
+  "Your previous reply (above) was cut off before it was finished. Carry on from exactly where it stops. Start by writing its last five words again, letter for letter, so that the two parts can be joined. If it stops in the middle of a word, write that word in full. Then go straight on with the next words. Repeat nothing else, add no introduction and don't mention this message.";
+
+// A message from a service, to put inside a longer line of Stayember's own.
+export const bare = (message) => String(message || "").trim().replace(/[.\s]+$/, "");
 
 // Joins a cut-off reply and its continuation, dropping any text the continuation repeated.
 export function joinContinuation(before, after) {
   if (!before) return after;
-  const max = Math.min(300, before.length, after.length);
-  for (let n = max; n >= 5; n--) {
-    const head = after.slice(0, n);
-    // Only whole-word overlaps, so "cat" + "catalog" isn't mistaken for a repeat.
-    const startsWord = before.length === n || /\s/.test(before[before.length - n - 1]);
-    if (startsWord && before.endsWith(head)) return before + after.slice(n);
+  // Compared with every gap as one space, as models repeat words with other line breaks.
+  const end = before.slice(-600).replace(/\s+/g, " ");
+  let start = "";
+  const at = []; // where each character of start ends in after
+  for (let i = after.search(/\S/); i >= 0 && i < after.length && start.length < 300; i++) {
+    const gap = /\s/.test(after[i]);
+    if (gap && start.endsWith(" ")) at[at.length - 1] = i + 1;
+    else {
+      start += gap ? " " : after[i];
+      at.push(i + 1);
+    }
+  }
+  for (let n = Math.min(end.length, start.length); n >= 5; n--) {
+    // Only repeats that start at a word, so "cat" + "catalog" isn't mistaken for one.
+    const startsWord = end.length === n || end[end.length - n - 1] === " ";
+    if (startsWord && end.endsWith(start.slice(0, n))) return before + after.slice(at[n - 1]);
   }
   const needsSpace = /\S$/.test(before) && /^[A-Za-z0-9]/.test(after);
   return before + (needsSpace ? " " : "") + after;
@@ -90,6 +104,7 @@ export class Engine {
     this.files = files; // FileStore, for requests with attached files
     this.providers = providers;
     this.now = now;
+    this.dropped = new Map(); // models that were busy or dropped the connection -> { until, goes }
   }
 
   get settings() {
@@ -239,6 +254,29 @@ export class Engine {
     });
   }
 
+  // A busy service or a dropped connection is often over in seconds, so when no other model is
+  // ready the model gets two more goes, after a short wait, before its rest is over.
+  noteDropped(t) {
+    const key = this.cooldownKey(t);
+    if (!(this.dropped.get(key)?.until > this.now())) this.dropped.set(key, { until: this.now() + 2 * MIN, goes: 0 });
+  }
+
+  async oneMoreGo(t, signal) {
+    const d = this.dropped.get(this.cooldownKey(t));
+    if (!d || d.goes >= AGAIN_AFTER.length || d.until <= this.now()) return false;
+    await this.pause(AGAIN_AFTER[d.goes++], signal);
+    return true;
+  }
+
+  pause(ms, signal) {
+    return new Promise((resolve, reject) => {
+      const stop = () => (clearTimeout(timer), reject(new Error("stopped")));
+      const timer = setTimeout(() => (signal?.removeEventListener("abort", stop), resolve()), ms);
+      if (signal?.aborted) stop();
+      else signal?.addEventListener("abort", stop, { once: true });
+    });
+  }
+
   status() {
     const s = this.store.state;
     const now = this.now();
@@ -282,8 +320,11 @@ export class Engine {
     let lastError = null;
     let previous = null;
     let skipped; // why the main model is resting, if it is
-    for (const t of targets) {
-      if (this.coolingUntil(t) > now) {
+    const order = [...targets.map((t) => ({ t })), ...AGAIN_AFTER.flatMap(() => targets.map((t) => ({ t, again: true })))];
+    for (const { t, again } of order) {
+      if (again) {
+        if (!(await this.oneMoreGo(t, signal))) continue;
+      } else if (this.coolingUntil(t) > now) {
         if (t.role === "main") skipped = this.store.state.coolReasons?.[this.cooldownKey(t)];
         continue;
       }
@@ -316,15 +357,18 @@ export class Engine {
           }
           yield ev;
         }
+        this.dropped.delete(this.cooldownKey(t));
+        if (again) this.store.update((s) => delete s.cooldowns[this.cooldownKey(t)]);
         return;
       } catch (error) {
         if (signal?.aborted) throw error;
         const err = error instanceof ProviderError ? error : new ProviderError("other", error.message === "fetch failed" ? "couldn't reach the service, check your internet connection" : error.message, { provider: t.provider });
         if (["limit", "auth", "transient"].includes(err.kind)) this.coolDown(t, err);
+        if (err.kind === "transient" && !err.resetsAt && (started || err.status === 503)) this.noteDropped(t);
         if (started) {
           // Part of the reply was already sent; the caller retries, and the retry skips this model.
           err.partial = true;
-          this.log("switch", `${targetLabel(t)} stopped mid-reply (${err.message}). The next try uses another model.`);
+          this.log("switch", `${targetLabel(t)} stopped mid-reply: ${bare(err.message)}. The reply is carried on from there.`);
           throw err;
         }
         previous = { target: t, err };
@@ -332,15 +376,18 @@ export class Engine {
       }
     }
     const next = this.nextTryAt(targets);
+    const reasons = targets.map((t) => (this.coolingUntil(t) > this.now() ? this.store.state.coolReasons?.[this.cooldownKey(t)] : ""));
+    const limit = reasons.every((r) => r === "limit");
     const out = new ProviderError(
       "out",
-      `All your models are out of usage or unavailable right now${lastError ? ` (last error: ${lastError.message})` : ""}.`,
+      `${limit ? "All your models are out of usage right now" : "None of your models can answer right now"}${lastError ? ` (last error: ${bare(lastError.message)})` : ""}.`,
       {},
     );
+    out.limit = limit;
     out.nextTryAt = next;
     out.resting = targets.some((t) => this.coolingUntil(t) > this.now()); // waiting can help
     if (!this.store.state.outLogged) {
-      this.log("out", `Every model is out of usage. Trying again at ${whenText(next, this.now())}.`);
+      this.log("out", `${limit ? "Every model is out of usage" : "No model can answer right now"}. Trying again at ${whenText(next, this.now())}.`);
       this.store.update((s) => (s.outLogged = true));
     }
     throw out;
@@ -357,7 +404,7 @@ export class Engine {
     const wasOnBackup = !!s.onBackup;
     const onBackup = t.role !== "main";
     if (previous) {
-      this.log("switch", `${targetLabel(previous.target)}: ${previous.err.message.replace(/\.?$/, ".")} Switched to ${targetLabel(t)}.`);
+      this.log("switch", `${targetLabel(previous.target)}: ${bare(previous.err.message)}. Switched to ${targetLabel(t)}.`);
     } else if (wasOnBackup && !onBackup) {
       this.log("back", `${targetLabel(t)} is working again. Switched back to it.`);
     }

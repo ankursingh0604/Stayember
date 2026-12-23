@@ -79,7 +79,7 @@ export function streamingModel(name, { outAfterCalls = Infinity, cutCall = -1, c
       const last = req.messages.at(-1).content;
       let text;
       if (/only JSON/.test(last)) text = PLAN;
-      else if (/Continue it exactly/.test(last)) text = `${name} finished the cut-off part.`;
+      else if (/Carry on from exactly/.test(last)) text = `${name} finished the cut-off part.`;
       else if (/Now do step (\d)/.test(last)) text = `Part ${last.match(/Now do step (\d)/)[1]} written by ${name} with several words of detail here.`;
       else if (/finished result/.test(last)) text = `Final report by ${name}.`;
       else text = `Chat reply from ${name} that goes on for a while with many words.`;

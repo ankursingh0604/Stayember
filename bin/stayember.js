@@ -156,7 +156,7 @@ async function sendChat(text, conversationId, { signal, files } = {}) {
       } else if (ev.type === "reading") note(c.dim(`  ${ev.label} is reading ${ev.file} (${ev.from}% to ${ev.to}%)`));
       else if (ev.type === "exact") exact = ev.exact;
       else if (ev.type === "delta") write(ev.text);
-      else if (ev.type === "handoff") note(c.yellow(`⚡ ${ev.from} ran out of usage mid-reply. Handing over…`));
+      else if (ev.type === "handoff") note(c.yellow(`⚡ ${ev.from} ${ev.limit ? "ran out of usage" : "stopped"} mid-reply. Handing over…`));
       else if (ev.type === "reset") note(c.yellow("⚡ That model stopped before writing anything. Trying the next one…"));
       else if (ev.type === "done") {
         if (!atLineStart) write("\n");
@@ -353,7 +353,7 @@ async function cmdStatus() {
   out(c.bold("\nFailover chain") + c.dim(autoBackups ? "  (backups picked automatically)" : ""));
   if (!chain.length) out(c.dim("  Nothing yet. Connect an account first."));
   chain.forEach((t, i) => {
-    const state = t.coolingUntil ? c.yellow(`out of usage, back in ${ago(t.coolingUntil - Date.now())} (${clock(t.coolingUntil)})`) : c.green("ready");
+    const state = t.coolingUntil ? c.yellow(`${{ auth: "needs you to sign in again, next try", transient: "not answering, next try" }[t.coolingReason] || "out of usage, back"} in ${ago(t.coolingUntil - Date.now())} (${clock(t.coolingUntil)})`) : c.green("ready");
     out(`  ${i + 1}. ${t.active ? c.cyan("▶ ") : "  "}${t.label} ${c.dim(`[${t.role}]`)}  ${state}`);
   });
   const active = st.tasks.filter((t) => ["queued", "running", "waiting"].includes(t.status));
@@ -589,7 +589,7 @@ async function watchTask(id) {
     while (!stop) {
       const t = await api("GET", `/api/tasks/${id}`);
       for (const entry of t.log.slice(seen)) {
-        const handoff = /ran out|continued on|out of usage|Retrying on another/.test(entry.text);
+        const handoff = /mid-reply|continued on|No model can answer|out of usage|Retrying on another/.test(entry.text);
         out(`${c.dim(clock(entry.at))} ${handoff ? c.yellow(entry.text) : entry.text}${entry.model ? c.dim(`  · ${entry.model}`) : ""}`);
       }
       seen = t.log.length;

@@ -262,8 +262,8 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
             }
             if (ev.failed && ev.summary) say(c.red(`  ${safe(ev.summary)}`));
             busy("Thinking");
-          } else if (ev.type === "handoff") say(c.yellow(ev.limit ? `⚡ ${ev.from} ran out of usage. Handing the work over` : `⚡ ${ev.from} stopped: ${safe(ev.message)} Trying again`));
-          else if (ev.type === "waiting") say(c.yellow(`⏸ Every model is out of usage. The work carries on by itself at ${clock(ev.until)}. Keep this window open, or press Ctrl+C to stop`));
+          } else if (ev.type === "handoff") say(c.yellow(ev.limit ? `⚡ ${ev.from} ran out of usage. Handing the work over` : `⚡ ${ev.from} stopped: ${safe(ev.message).replace(/[.\s]+$/, "")}. Carrying on from there`));
+          else if (ev.type === "waiting") say(c.yellow(`⏸ ${ev.limit ? "Every model is out of usage" : "No model can answer right now"}. The work carries on by itself at ${clock(ev.until)}. Keep this window open, or press Ctrl+C to stop`));
           else if (ev.type === "note") say(c.yellow(ev.text));
           else if (ev.type === "done") {
             ended = true;

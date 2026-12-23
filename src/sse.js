@@ -5,6 +5,12 @@ export async function* readSSE(body) {
   let buffer = "";
   let event = null;
   let data = [];
+  const other = [];
+  const field = (line) => {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+    else if (line && !/^(:|id:|retry:)/.test(line)) other.push(line);
+  };
   for await (const chunk of body) {
     buffer += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
     let idx;
@@ -16,14 +22,12 @@ export async function* readSSE(body) {
         if (data.length) yield { event, data: data.join("\n") };
         event = null;
         data = [];
-      } else if (line.startsWith(":")) {
-        continue; // comment / keep-alive
-      } else if (line.startsWith("event:")) {
-        event = line.slice(6).trim();
-      } else if (line.startsWith("data:")) {
-        data.push(line.slice(5).replace(/^ /, ""));
-      }
+      } else field(line);
     }
   }
+  // Some services end without a line break after the last line.
+  field(buffer.replace(/\r$/, ""));
   if (data.length) yield { event, data: data.join("\n") };
+  // Gemini ends a reply it can't finish with a plain JSON error instead of an event.
+  if (other.length) yield { event: null, data: other.join("\n") };
 }

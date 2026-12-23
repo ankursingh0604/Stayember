@@ -699,7 +699,7 @@ async function send(text, sentFiles = [], retry = false) {
         } else if (ev.type === "using") {
           bubble.querySelector(".avatar").replaceChildren(logo(brandOf(ev.provider, ev.model, ev.label), 40));
           Object.assign(served, { label: ev.label, provider: ev.provider, model: ev.model, tier: ev.role });
-          who.textContent = ev.continuing && who.textContent && who.textContent !== ev.label ? `${who.textContent} → ${ev.label}` : ev.label;
+          who.textContent = ev.continuing && ev.from ? `${ev.from} → ${ev.label}` : ev.label;
           const meta = bubble.querySelector(".meta-line");
           meta.querySelector(".tag")?.remove();
           meta.append(el("span", { className: `tag ${ev.role === "main" ? "main" : "backup"}`, textContent: ev.role === "main" ? "main" : "backup" }));
@@ -712,7 +712,7 @@ async function send(text, sentFiles = [], retry = false) {
           paint();
         } else if (ev.type === "handoff") {
           // The model ran out mid-reply: keep the text, the next model finishes it.
-          above(handoff(`${ev.from || "The model"} stopped mid-reply, the next model is finishing it`));
+          above(handoff(`${ev.from || "The model"} ${ev.limit ? "ran out of usage" : "stopped"} mid-reply, the reply is carried on from there`));
         } else if (ev.type === "reset") {
           reply = "";
           above(handoff("The model stopped before writing anything, the next one is taking over"));
@@ -1153,7 +1153,7 @@ async function renderTaskDetail() {
       "div",
       { className: "glass" },
       el("div", { className: "detail-head" }, el("span", { className: `status ${t.status}`, style: "margin-left:0" }, el("i"), STATUS_TEXT[t.status]), el("h2", { textContent: t.goal }), actions),
-      t.status === "waiting" && t.nextTryAt ? el("div", { className: "wait-box" }, "⏸", `Every model is out of usage right now, this agent continues by itself at ${time(t.nextTryAt)}`) : null,
+      t.status === "waiting" && t.nextTryAt ? el("div", { className: "wait-box" }, "⏸", `No model can answer right now, this agent continues by itself at ${time(t.nextTryAt)}`) : null,
       t.status === "failed" ? el("div", { className: "wait-box" }, "✕", `Stopped: ${plain(t.error)}`) : null,
       el(
         "div",

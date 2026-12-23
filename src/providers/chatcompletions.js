@@ -66,17 +66,17 @@ export async function* streamChatCompletions(
     }
     let ev;
     try {
-      ev = JSON.parse(data);
+      ev = [JSON.parse(data)].flat()[0]; // Gemini sends its errors in a list
     } catch {
       continue;
     }
-    if (ev.error) {
+    if (ev?.error) {
       // Some providers report errors (including rate limits) inside the stream.
       const status = Number(ev.error.code) || undefined;
       const kind = status === 429 || status === 402 ? "limit" : status >= 500 ? "transient" : "other";
       throw new ProviderError(kind, ev.error.message || "Request failed", { provider, status, code: ev.error.code });
     }
-    const choice = ev.choices?.[0];
+    const choice = ev?.choices?.[0];
     if (!choice) continue;
     const d = choice.delta || {};
     if (d.content) yield { type: "text", text: d.content };

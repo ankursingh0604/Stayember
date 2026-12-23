@@ -361,7 +361,7 @@ export class WorkRunner {
             continue;
           }
           if (e.kind === "out" && e.resting) {
-            emit({ type: "waiting", until: e.nextTryAt, message: e.message });
+            emit({ type: "waiting", until: e.nextTryAt, message: e.message, limit: e.limit });
             await this.#wait(e.nextTryAt, signal);
             continue;
           }

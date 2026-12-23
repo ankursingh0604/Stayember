@@ -222,6 +222,8 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     // model is asked to finish that same reply.
     let carry = resume?.content || "";
     let carryLabel = resume?.label || "";
+    let writers = resume ? [...(resume.continuedFrom?.split(" → ") || []), resume.label] : []; // everyone who wrote a part, in order
+    const before = (label) => (writers.at(-1) === label ? writers.slice(0, -1) : writers).join(" → ");
     let carryExtra = resume ? { provider: resume.provider, model: resume.model, tier: resume.tier } : {};
     // A model that ran out rests, so each retry reaches the next one and the engine says when
     // none is left. Failures that don't rest a model end it after 3. The 20 is for connections
@@ -242,7 +244,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       soFar = () => {
         const content = fresh ? (flushed ? shown : joinContinuation(carry, fresh)) : carry;
         const by = label ? { label, ...target } : { label: carryLabel, ...carryExtra };
-        return { content, ...by, ...(carry && label && carryLabel !== label ? { continuedFrom: carryLabel } : {}), ...(exact ? { exact } : {}) };
+        return { content, ...by, ...(before(by.label) ? { continuedFrom: before(by.label) } : {}), ...(exact ? { exact } : {}) };
       };
       const messages = carry ? continuationMessages(history(), carry) : history();
       try {
@@ -250,7 +252,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
           if (ev.type === "using") {
             label = ev.label;
             target = { provider: ev.target.provider, model: ev.target.model, tier: ev.target.role };
-            emit({ type: "using", label, role: ev.target.role, ...target, continuing: !!carry, because: ev.because });
+            emit({ type: "using", label, role: ev.target.role, ...target, continuing: !!carry, from: before(label), because: ev.because });
           } else if (ev.type === "meta") {
             exact = mergeExact(exact, ev);
             emit({ type: "exact", exact });
@@ -273,7 +275,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
           emit({ type: "error", message: `${label || "The model"} gave an empty answer.` });
           return res.end();
         }
-        const extra = carry && carryLabel !== label ? { continuedFrom: carryLabel } : {};
+        const extra = before(label) ? { continuedFrom: before(label) } : {};
         const message = save({ content, label, ...target, ...extra, ...(exact ? { exact } : {}) });
         emit({ type: "done", message });
         return res.end();
@@ -285,8 +287,9 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
           if (shown) {
             carry = shown;
             carryLabel = label;
+            if (writers.at(-1) !== label) writers.push(label);
             carryExtra = target;
-            emit({ type: "handoff", from: label });
+            emit({ type: "handoff", from: label, limit: e.kind === "limit" });
           } else emit({ type: "reset" });
           continue;
         }

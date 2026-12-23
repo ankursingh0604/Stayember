@@ -219,7 +219,7 @@ export class TaskRunner {
         if (err.partial && err.partialContent) {
           const text = (carry?.text ? joinContinuation(carry.text, err.partialContent) : err.partialContent);
           this.edit(id, (t) => (t.carry = { what, text, label: err.partialLabel || "the model" }));
-          this.note(id, `${what}: ${err.partialLabel || "the model"} ran out mid-reply. Handing the same reply to the next model to finish.`);
+          this.note(id, `${what}: ${err.partialLabel || "the model"} ${err.kind === "limit" ? "ran out" : "stopped"} mid-reply. Handing the same reply to the next model to finish.`);
           continue;
         }
         if (err.kind === "out") {
@@ -227,7 +227,7 @@ export class TaskRunner {
             t.status = "waiting";
             t.nextTryAt = err.nextTryAt;
           });
-          this.note(id, `Every model is out of usage. Waiting until ${whenText(err.nextTryAt, this.now())}, then continuing.`);
+          this.note(id, `${err.limit ? "Every model is out of usage" : "No model can answer right now"}. Waiting until ${whenText(err.nextTryAt, this.now())}, then continuing.`);
           return null;
         }
         if (err.partial) {
