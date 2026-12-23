@@ -879,6 +879,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     close() {
       tasks.stop();
       namer.close();
+      providers["claude-code"]?.stopLogin?.(); // a sign-in page nobody finished
       work.close();
       files.close();
       server.close();

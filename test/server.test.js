@@ -214,3 +214,13 @@ test("the issued ChatGPT id is kept when the sign-in fails for another reason", 
   assert.equal(end.searchParams.get("signin_error"), "ChatGPT's sign-in isn't answering right now. Try again in a minute.");
   assert.equal((await s.connect()).searchParams.get("client_id"), "oaiapp_1");
 });
+
+test("closing Stayember ends a Claude sign-in nobody finished", async () => {
+  let stopped = 0;
+  const fake = fakeProviders();
+  fake.providers["claude-code"] = { stopLogin: () => stopped++ };
+  const app = createApp({ store: tmpStore(), providers: fake.providers, port: 0, autoStartTasks: false });
+  await app.listen(0);
+  app.close();
+  assert.equal(stopped, 1);
+});
