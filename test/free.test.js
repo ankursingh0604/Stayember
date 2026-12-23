@@ -100,6 +100,7 @@ test("free models from an in-app confirm: the approval window reports back and c
   const checked = [];
   fp.providers.openrouter.createAuthorization = or.createAuthorization;
   fp.providers.openrouter.completeAuthorization = async (q, pending) => {
+    if (!pending) return or.completeAuthorization(q, pending);
     assert.equal(q.state, pending.state);
     return { key: "sk-or-user", via: "connect", connectedAt: 1 };
   };
@@ -121,9 +122,11 @@ test("free models from an in-app confirm: the approval window reports back and c
   assert.deepEqual(checked, ["sk-or-user"]);
   assert.equal(store.state.accounts.openrouter.key, "sk-or-user");
 
-  // A reused link shows the error in the window and does not connect anything new.
-  const again = await (await fetch(`${base}${cb.pathname}${cb.search}`, { redirect: "manual" })).status;
-  assert.equal(again, 302); // no pending sign-in any more, so it falls back to the normal page with an error
+  // A reused link says so in the same small window and does not connect anything new.
+  const again = await fetch(`${base}${cb.pathname}${cb.search}`, { redirect: "manual" });
+  assert.equal(again.status, 200);
+  assert.match(await again.text(), /expired or was already used/);
+  assert.equal(checked.length, 1);
 });
 
 // ---------------------------------------------------------------- free online model (no account)

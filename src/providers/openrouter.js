@@ -91,15 +91,19 @@ export function createAuthorization(callbackUrl) {
 }
 
 export async function completeAuthorization(query, pending, { fetchImpl = fetch } = {}) {
-  if (!pending || query.state !== pending.state) throw new ProviderError("auth", "This sign-in link expired. Press Connect free models again.", { provider: "openrouter" });
-  if (!query.code) throw new ProviderError("auth", "OpenRouter didn't approve the connection.", { provider: "openrouter" });
+  if (!pending || query.state !== pending.state) throw new ProviderError("auth", "This sign-in link has expired or was already used. Press Connect to try again.", { provider: "openrouter" });
+  if (!query.code) throw new ProviderError("auth", "The connection wasn't approved on OpenRouter. Press Connect to try again.", { provider: "openrouter" });
   const res = await fetchImpl(`${BASE}/auth/keys`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code: query.code, code_verifier: pending.verifier, code_challenge_method: "S256" }),
   });
-  if (!res.ok) throw await errorFromResponse(res, "openrouter");
-  const body = await res.json();
-  if (!body.key) throw new ProviderError("auth", "OpenRouter didn't return a key.", { provider: "openrouter" });
+  if (!res.ok) {
+    const err = await errorFromResponse(res, "openrouter");
+    err.message = res.status >= 500 || res.status === 429 ? "OpenRouter isn't answering right now. Try again in a minute." : "OpenRouter didn't accept the approval. Press Connect to try again.";
+    throw err;
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!body.key) throw new ProviderError("auth", "OpenRouter didn't return a key. Press Connect to try again.", { provider: "openrouter" });
   return { key: body.key, via: "connect", connectedAt: Date.now() };
 }

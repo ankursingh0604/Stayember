@@ -5,7 +5,7 @@
 // When a model runs out of usage, signs out, or is down, it is put on a cooldown and
 // the same request moves to the next model right away, with no user action. When the
 // main account's cooldown ends, the next request tries it first again.
-import { ProviderError } from "./errors.js";
+import { ProviderError, plainMessage } from "./errors.js";
 import * as openai from "./providers/openai.js";
 import * as gemini from "./providers/gemini.js";
 import * as anthropic from "./providers/anthropic.js";
@@ -389,7 +389,7 @@ export class Engine {
         return;
       } catch (error) {
         if (signal?.aborted) throw error;
-        const err = error instanceof ProviderError ? error : new ProviderError("other", error.message === "fetch failed" ? "couldn't reach the service, check your internet connection" : error.message, { provider: t.provider });
+        const err = error instanceof ProviderError ? error : new ProviderError("other", plainMessage(error), { provider: t.provider });
         if (["limit", "auth", "transient"].includes(err.kind)) this.coolDown(t, err);
         if (err.kind === "transient" && !err.resetsAt && (started || err.status === 503)) this.noteDropped(t);
         if (started) {

@@ -68,15 +68,18 @@ export async function checkFree(provider, key, { fetchImpl = fetch, timeoutMs = 
   );
   results.forEach((r, i) => {
     // Out of usage this minute still proves that the key works.
-    if (r.status === "fulfilled" || r.reason.kind === "limit") works.push(FREE[provider].models[i]);
+    if (r.status === "fulfilled" || r.reason.kind === "limit" || r.reason.status === 429) works.push(FREE[provider].models[i]);
     else lastError = r.reason;
   });
   if (works.length) return works;
-  if (lastError.kind === "auth" || /api key/i.test(lastError.message)) {
+  if ((lastError.kind === "auth" && lastError.status !== 403) || (lastError.status !== 403 && /api key/i.test(lastError.message))) {
     throw new ProviderError("auth", "That key didn't work. Copy the whole key and paste it again.", { provider });
   }
   if (!(lastError instanceof ProviderError)) {
     throw new ProviderError("transient", "Couldn't reach the service. Check the internet connection and try again.", { provider });
+  }
+  if (lastError.kind === "transient") {
+    throw new ProviderError("transient", "The service isn't answering right now. Your key may be fine, so try again in a minute.", { provider });
   }
   throw new ProviderError(lastError.kind, `The key was refused: ${lastError.message}`, { provider });
 }

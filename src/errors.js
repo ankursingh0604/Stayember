@@ -6,8 +6,8 @@
 //   rejected  - the request itself was refused; don't resend it unchanged
 //   other     - anything else
 export class ProviderError extends Error {
-  constructor(kind, message, { provider, status, code } = {}) {
-    super(message);
+  constructor(kind, message, { provider, status, code, cause } = {}) {
+    super(message, cause === undefined ? undefined : { cause });
     this.name = "ProviderError";
     this.kind = kind;
     this.provider = provider;
@@ -24,13 +24,29 @@ export function kindFromStatus(status) {
   return "other";
 }
 
+const NAMES = { openai: "ChatGPT", gemini: "Gemini", zai: "GLM", groq: "Groq", openrouter: "OpenRouter", local: "The model on this computer", online: "The free online model" };
+
+// Node says only "fetch failed" when there is no connection, and "terminated" when it drops.
+export const isOffline = (e) => /^(fetch failed|terminated|network error)$/i.test(e?.message || "");
+export const plainMessage = (e) => (isOffline(e) ? "Couldn't reach the service. Check your internet connection and try again." : e.message);
+
+// Z.ai answers "too busy" and "one question at a time" like a used-up limit (429), but both
+// pass within a minute. Groq uses 498 when it is full.
+export const isBusy = (status, code) => status === 498 || ["1302", "1305"].includes(String(code));
+
+// Gemini answers a wrong or revoked key with 400 instead of 401.
+const GEMINI_KEY = /valid api key|invalid auth key|api[ _]key (not valid|not found|expired|invalid)/i;
+
 // Read an error body (JSON or text) from a failed fetch response.
 export async function errorFromResponse(res, provider) {
   let text = "";
   try {
     text = await res.text();
   } catch {}
-  let message = text.slice(0, 500) || res.statusText;
+  const name = NAMES[provider] || "The service";
+  // Web pages and unknown JSON are never shown: they mean nothing to the reader.
+  let message = `${name} ${res.status >= 500 ? "isn't answering right now" : "refused the request"} (error ${res.status}).`;
+  if (text.trim() && !/^\s*[<{[]/.test(text)) message = text.trim().slice(0, 500);
   let code;
   try {
     const body = JSON.parse(text);
@@ -42,9 +58,14 @@ export async function errorFromResponse(res, provider) {
     } else if (err) {
       message = err.message || message;
       code = err.code || err.status || err.type;
+    } else if (typeof body.detail === "string") {
+      message = body.detail; // OpenAI, before a reply starts
     }
   } catch {}
-  const err = new ProviderError(kindFromStatus(res.status), message, {
+  let kind = isBusy(res.status, code) ? "transient" : kindFromStatus(res.status);
+  if (provider === "gemini" && res.status === 400 && GEMINI_KEY.test(message)) kind = "auth";
+  if (kind === "auth" && res.status !== 403) message = `${name} no longer accepts your ${provider === "openai" ? "sign-in" : "key"}. Connect it again.`;
+  const err = new ProviderError(kind, message, {
     provider,
     status: res.status,
     code,

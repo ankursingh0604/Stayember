@@ -5,7 +5,7 @@
 // check -> Responses API calls with the OAuth access token. Usage counts against the
 // user's own ChatGPT plan limits.
 import crypto from "node:crypto";
-import { ProviderError, errorFromResponse, kindFromStatus } from "../errors.js";
+import { ProviderError, errorFromResponse, isOffline, kindFromStatus } from "../errors.js";
 import { readSSE } from "../sse.js";
 import { asSent, cleanLevels, refusesEffort } from "../effort.js";
 
@@ -33,6 +33,9 @@ const CODE_KINDS = {
 };
 
 const FRIENDLY = {
+  subscription_sharing_invalid_user: "ChatGPT no longer accepts your sign-in. Connect it again.",
+  subscription_sharing_usage_unavailable: "ChatGPT isn't answering right now.",
+  subscription_sharing_user_unavailable: "ChatGPT isn't answering right now.",
   subscription_sharing_usage_limit_exceeded:
     "Your ChatGPT plan limit for this app is used up. You can check it in ChatGPT's usage settings.",
   subscription_sharing_user_not_eligible:
@@ -126,18 +129,24 @@ export async function verifyIdToken(idToken, { clientId, nonce, fetchImpl = fetc
   return payload;
 }
 
+// The reader gets a plain sentence; the exact reason stays in `cause`.
+function incomplete(reason) {
+  const text = /expired/.test(reason) ? "The sign-in looked out of date. Check that this computer's clock is right, then press Connect again." : "ChatGPT's sign-in came back incomplete. Press Connect to try again.";
+  return new ProviderError("other", text, { provider: "openai", cause: reason });
+}
+
 // Step 2: callback -> exchange the code and build the stored credential record.
 export async function completeAuthorization(query, pending, { hostId, fetchImpl = fetch, keys } = {}) {
-  if (!pending || query.state !== pending.state) throw new Error("Sign-in state did not match. Try again.");
+  if (!pending || query.state !== pending.state) throw new Error("This sign-in link has expired or was already used. Press Connect to try again.");
   if (query.error) {
-    throw new Error(query.error === "access_denied" ? "Sign-in was cancelled." : `Sign-in failed: ${query.error}`);
+    throw new Error(query.error === "access_denied" ? "Sign-in was cancelled." : `ChatGPT sign-in failed (${String(query.error).slice(0, 60)}). Press Connect to try again.`);
   }
-  if (!query.code) throw new Error("Sign-in returned no code.");
+  if (!query.code) throw incomplete("no code");
   if (pending.clientId && query.client_id && query.client_id !== pending.clientId) {
-    throw new Error("Sign-in returned a different app registration. Try again.");
+    throw incomplete("different client id");
   }
   const clientId = pending.clientId || query.client_id;
-  if (!clientId) throw new Error("Sign-in returned no client id.");
+  if (!clientId) throw incomplete("no client id");
 
   const res = await fetchImpl(TOKEN_URL, {
     method: "POST",
@@ -158,8 +167,14 @@ export async function completeAuthorization(query, pending, { hostId, fetchImpl 
     else err.message = `ChatGPT sign-in failed (${err.code || res.status}). Press Connect to try again.`;
     throw err;
   }
-  const tokens = await res.json();
-  const claims = await verifyIdToken(tokens.id_token, { clientId, nonce: pending.nonce, fetchImpl, keys });
+  let tokens;
+  let claims;
+  try {
+    tokens = await res.json();
+    claims = await verifyIdToken(tokens.id_token || "", { clientId, nonce: pending.nonce, fetchImpl, keys });
+  } catch (e) {
+    throw isOffline(e) ? e : incomplete(e.message);
+  }
   const scopes = (tokens.scope || "").split(/\s+/).filter(Boolean);
   if (!scopes.includes("chatgpt.tokens.use.direct")) {
     throw new Error("ChatGPT plan use was not allowed. Sign in again and allow \"Use your ChatGPT plan\".");

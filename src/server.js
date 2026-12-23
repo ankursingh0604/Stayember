@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Store } from "./store.js";
 import { Engine, PROVIDER_NAMES, defaultProviders, targetLabel, mergeExact, continuationMessages, joinContinuation } from "./engine.js";
 import { TaskRunner } from "./tasks.js";
-import { ProviderError } from "./errors.js";
+import { ProviderError, plainMessage } from "./errors.js";
 import { WorkRunner } from "./work/runner.js";
 import { TOOLS } from "./work/tools.js";
 import { FileStore } from "./files/store.js";
@@ -52,9 +52,15 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
   const namer = new Namer({ store, engine, providers });
   const choices = new Map(); // terminal window -> what its user allowed without asking again
   const pendingSignIns = new Map(); // state -> pending OAuth data
+  const justConnected = (at) => Date.now() - (at || 0) < 15 * 60_000;
   // Prepares a ChatGPT sign-in and returns the address of OpenAI's sign-in page.
   function startChatGPTSignIn({ retried = false } = {}) {
     const saved = store.state.accounts.openai;
+    // OpenAI shows its own error page, and never comes back here, when a saved registration was
+    // removed in ChatGPT's settings or belongs to another account. So if the last try with it
+    // didn't come back, the next one registers again.
+    const stuck = !saved && !retried && [...pendingSignIns.values()].some((v) => v.clientId && v.clientId === store.state.openaiClientId);
+    if (stuck) store.update((s) => delete s.openaiClientId);
     const { url, pending } = providers.openai.createAuthorization({
       hostId: store.state.hostId,
       redirectUri: `http://127.0.0.1:${actualPort}/auth/callback`,
@@ -148,10 +154,15 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
 
   async function validateKey(provider, key) {
     const acct = { key };
-    if (provider === "gemini") await providers.gemini.listModels(acct);
-    else if (provider === "anthropic") await providers.anthropic.listModels(acct);
-    else if (provider === "openrouter") await providers.openrouter.checkKey(acct);
-    else throw Object.assign(new Error("Unknown provider"), { status: 400 });
+    try {
+      if (provider === "gemini") await providers.gemini.listModels(acct);
+      else if (provider === "anthropic") await providers.anthropic.listModels(acct);
+      else if (provider === "openrouter") await providers.openrouter.checkKey(acct);
+      else throw Object.assign(new Error("Unknown provider"), { status: 400 });
+    } catch (e) {
+      if (e.kind === "auth" && e.status !== 403) e.message = "That key didn't work. Copy the whole key and paste it again.";
+      throw e;
+    }
     return acct;
   }
 
@@ -303,7 +314,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
         return res.end();
       }
     }
-    emit({ type: "error", message: "Couldn't finish the reply.", kept: saveCutShort({ failed: true }) });
+    emit({ type: "error", message: "The reply kept getting cut off. Check your internet connection and try again.", kept: saveCutShort({ failed: true }) });
     res.end();
   }
 
@@ -464,6 +475,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       const q = Object.fromEntries(url.searchParams);
       const pending = pendingSignIns.get(`or:${q.state}`);
       pendingSignIns.delete(`or:${q.state}`);
+      if (!pending && justConnected(store.state.accounts.openrouter?.connectedAt)) return finishPage(res, true, "Free models are connected");
       try {
         const acct = await providers.openrouter.completeAuthorization(q, pending);
         await providers.openrouter.checkKey(acct); // make sure the new key works before saying so
@@ -474,8 +486,8 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
         if (pending?.popup) return finishPage(res, true, "Free models are connected, Stayember uses them when your main plan runs out");
         res.writeHead(302, { Location: "/?connected=openrouter" });
       } catch (e) {
-        if (pending?.popup) return finishPage(res, false, e.message);
-        res.writeHead(302, { Location: `/?signin_error=${encodeURIComponent(e.message)}` });
+        if (!pending || pending.popup) return finishPage(res, false, plainMessage(e));
+        res.writeHead(302, { Location: `/?signin_error=${encodeURIComponent(plainMessage(e))}` });
       }
       return res.end();
     }
@@ -483,6 +495,11 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       const q = Object.fromEntries(url.searchParams);
       const pending = pendingSignIns.get(q.state);
       pendingSignIns.delete(q.state);
+      // The page was reloaded, or opened again from the browser's history.
+      if (!pending && justConnected(store.state.accounts.openai?.saved_at)) {
+        res.writeHead(302, { Location: "/?connected=openai" });
+        return res.end();
+      }
       // A first sign-in registers this app and returns its own client id. Keep it even if
       // the next step fails, so another try doesn't register again.
       const issued = pending && !pending.clientId && !q.error && q.client_id;
@@ -504,7 +521,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
         }
         // Still refused: the saved id may belong to another account, so next time register again.
         if (["invalid_grant", "invalid_client"].includes(e.code)) store.update((s) => delete s.openaiClientId);
-        res.writeHead(302, { Location: `/?signin_error=${encodeURIComponent(e.message)}` });
+        res.writeHead(302, { Location: `/?signin_error=${encodeURIComponent(plainMessage(e))}` });
       }
       return res.end();
     }
@@ -841,7 +858,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     handle(req, res).catch((e) => {
       if (res.headersSent) return res.end();
       const status = e.status || (e instanceof ProviderError ? errorStatus(e) : 400);
-      json(res, status, { error: e.message, kind: e.kind });
+      json(res, status, { error: plainMessage(e), kind: e.kind });
     });
   });
 

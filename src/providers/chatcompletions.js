@@ -5,7 +5,7 @@
 //   { type: "text", text }
 //   { type: "tool", index, id?, name?, arguments? }   (pieces of a tool call)
 //   { type: "finish", reason }                       ("stop" | "tool_calls" | "length")
-import { ProviderError, errorFromResponse } from "../errors.js";
+import { ProviderError, errorFromResponse, isBusy } from "../errors.js";
 import { readSSE } from "../sse.js";
 import { asSent, refusesEffort } from "../effort.js";
 
@@ -73,7 +73,7 @@ export async function* streamChatCompletions(
     if (ev?.error) {
       // Some providers report errors (including rate limits) inside the stream.
       const status = Number(ev.error.code) || undefined;
-      const kind = status === 429 || status === 402 ? "limit" : status >= 500 ? "transient" : "other";
+      const kind = isBusy(status, ev.error.code) ? "transient" : status === 429 || status === 402 ? "limit" : status >= 500 ? "transient" : "other";
       throw new ProviderError(kind, ev.error.message || "Request failed", { provider, status, code: ev.error.code });
     }
     const choice = ev?.choices?.[0];
@@ -92,7 +92,8 @@ export async function* streamChatCompletions(
     }
     if (choice.finish_reason) finish = choice.finish_reason;
   }
-  if (!finish && !done) {
+  // Z.ai ends a broken reply this way instead of sending an error.
+  if (finish === "network_error" || (!finish && !done)) {
     throw new ProviderError("transient", "The reply was cut off.", { provider });
   }
   yield { type: "finish", reason: finish || "stop" };

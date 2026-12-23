@@ -99,9 +99,9 @@ test("callback rejects a wrong nonce, wrong state and missing plan scope", async
     Response.json({ access_token: "a", id_token: id, expires_in: 3600, scope });
   await assert.rejects(
     openai.completeAuthorization({ code: "c", state: pending.state, client_id: "c1" }, pending, { fetchImpl: reply(bad.token), keys: bad.keys }),
-    /nonce/,
+    (e) => /nonce/.test(e.cause) && /Press Connect/.test(e.message),
   );
-  await assert.rejects(openai.completeAuthorization({ code: "c", state: "nope" }, pending), /state/);
+  await assert.rejects(openai.completeAuthorization({ code: "c", state: "nope" }, pending), /expired or was already used/);
   const good = signedIdToken({ ...claims, nonce: pending.nonce });
   await assert.rejects(
     openai.completeAuthorization({ code: "c", state: pending.state, client_id: "c1" }, pending, {
