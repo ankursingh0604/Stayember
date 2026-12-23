@@ -27,9 +27,4 @@ STAYEMBER_DATA_DIR=/tmp/stayember-dev STAYEMBER_PORT=3299 npm start
 
 ## Licence of contributions
 
-Stayember is under the GNU Affero General Public License, version 3 or later. By opening a pull request you confirm that you wrote the change or have the right to submit it, and that:
-
-1. it can be shared under that licence, and
-2. the project owner may also offer it under other licence terms, including in a paid version.
-
-You keep the copyright in your work. The second point lets the project fund itself. If you don't agree with it, say so in the pull request before it's merged.
+Stayember is under the [MIT licence](LICENSE). By opening a pull request you confirm that you wrote the change or have the right to submit it, and that it can be shared under that licence. You keep the copyright in your work.

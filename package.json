@@ -2,7 +2,7 @@
   "name": "stayember",
   "version": "0.13.1",
   "description": "Keeps AI tasks running: uses your own ChatGPT, Gemini or Claude account and switches to free backup models by itself when the limit runs out.",
-  "license": "AGPL-3.0-or-later",
+  "license": "MIT",
   "type": "module",
   "private": true,
   "engines": {

@@ -178,12 +178,12 @@ Plain Node.js, no build step. `npm test` runs the tests without keys or a networ
 - `public/`: the screen
 - `installer/`: the install command, update and uninstall
 
-**Making a release.** `installer/config.json` holds the app name, the GitHub repository and the Node.js version. `npm run package` makes three files in `dist`: `install.ps1`, `latest.json` and the app. Upload all three to a GitHub Release marked as the latest. `stayember update` picks it up from there.
+**Making a release.** `installer/config.json` holds the app name, the GitHub repository and the Node.js version. Set the version in `package.json` and `package-lock.json`, push it, then push a tag such as `v0.14.0`. GitHub runs the tests, makes the install files with `npm run package` and publishes them, and `stayember update` picks them up from there.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-[GNU Affero General Public License](LICENSE), version 3 or later. You can use, change and share Stayember. If you share a changed version, or let people use one over a network, you must offer them its source code under the same licence.
+[MIT](LICENSE). You can use, change, share and sell it, as long as you keep the copyright notice. Versions up to 0.13.1 were released under the AGPL.
 
-Other software it uses is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Other software it uses keeps its own licence, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
