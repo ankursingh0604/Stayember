@@ -31,8 +31,9 @@ export const FREE = {
   },
 };
 
-// Automatic backup order: biggest memory first, so long chats reach a model that fits them.
-export const FREE_ORDER = ["gemini", "zai", "openrouter", "groq"];
+// Automatic backup order: the strongest models first, and the one with the smallest memory last,
+// so long chats reach a model that fits them.
+export const FREE_ORDER = ["gemini", "openrouter", "zai", "groq"];
 
 export async function* streamFree(provider, account, req, opts) {
   const p = FREE[provider];

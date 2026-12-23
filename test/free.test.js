@@ -85,7 +85,7 @@ test("automatic backups: the user's free OpenRouter models, then the model on th
   providers.local = { stream: async function* () { yield { type: "text", text: "local answer" }; yield { type: "finish", reason: "stop" }; } };
   const engine = new Engine(store, { providers });
   const chain = await engine.chain();
-  assert.deepEqual(chain.map((t) => t.provider), ["openai", "openrouter", "openrouter", "local"]);
+  assert.deepEqual(chain.map((t) => t.provider), ["openai", "openrouter", "openrouter", "openrouter", "local"]);
   const r = await engine.complete({ messages: [{ role: "user", content: "hi" }] });
   assert.equal(r.content, "local answer");
   assert.equal(r.label, "Llama 3.2 3B (on this computer)");

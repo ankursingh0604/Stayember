@@ -65,6 +65,19 @@ test("plan limit (rate_limit_event rejected) stops the run and carries the reset
   assert.equal(rec.killed, true, "Claude Code is not left waiting for the reset");
 });
 
+test("what Claude Code says about the plan is passed on, with each reply and when the plan is out", async () => {
+  const info = (status, utilization) => ({ type: "rate_limit_event", rate_limit_info: { status, resetsAt: 1_800_000_000, rateLimitType: "five_hour", unifiedWindows: { five_hour: { utilization, resetsAt: 1_800_000_000, status } } } });
+  const usage = (used) => ({ type: "usage", usage: { windows: [{ id: "five_hour", used, resetsAt: 1_800_000_000_000 }] } });
+  const done = { type: "result", subtype: "success", is_error: false };
+  const out = await collect(cc.stream({}, { messages: msgs }, { spawnImpl: fakeSpawn([info("allowed", 0.42), delta("Hi"), done]) }));
+  assert.deepEqual(out, [usage(42), { type: "text", text: "Hi" }, { type: "finish", reason: "stop" }]);
+  const seen = [];
+  await assert.rejects(async () => {
+    for await (const ev of cc.stream({}, { messages: msgs }, { spawnImpl: fakeSpawn([info("rejected", 1)]) })) seen.push(ev);
+  }, (e) => e.kind === "limit" && e.resetsAt === 1_800_000_000_000);
+  assert.deepEqual(seen, [usage(100)]);
+});
+
 test("Claude Code waiting on a usage limit is also treated as the limit", async () => {
   await assert.rejects(
     collect(cc.stream({}, { messages: msgs }, { spawnImpl: fakeSpawn([{ type: "system", subtype: "api_retry", error: "rate_limit", usage_limit: { resets_at: 1_800_000_000 } }]) })),

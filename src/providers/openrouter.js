@@ -8,16 +8,34 @@ import { SWITCH, asSent, cleanLevels } from "../effort.js";
 
 const BASE = "https://openrouter.ai/api/v1";
 
-// Families shown first, in this order.
-const PREFERRED = ["z-ai/glm", "deepseek/", "moonshotai/", "qwen/", "nvidia/nemotron-3-ultra", "google/gemma", "meta-llama/", "openai/gpt-oss", "mistralai/", "nvidia/"];
-// Narrow tools rather than general chat models; never picked automatically.
-const SKIP = ["scaledown/", "liquid/lfm", "recursive/"];
+// Best first. OpenRouter's list carries Design Arena's code score for many models, where people
+// compare answers without seeing which model wrote them, so that decides where there is one.
+// The others are slotted in between by hand, below any measured model they can't be shown to
+// beat: Flint's own maker reports the best coding score of the free models, but nobody else
+// has checked it. Looked at in December 2026.
+const PLACES = [
+  [/^z-ai\/glm-[5-9]/, 1300],
+  [/^(deepseek|moonshotai)\//, 1200],
+  [/^z-ai\//, 1200],
+  [/^qwen\//, 1190],
+  [/^nvidia\/nemotron-3(\.\d+)?-(super|ultra)/, 1185],
+  [/^recursive\/flint/, 1180],
+  [/^particle-ai\//, 1170],
+  [/^prime-intellect\//, 1160],
+  [/^openai\/gpt-oss/, 1120],
+  [/^google\/gemma/, 1100],
+  [/^nvidia\/nemotron-3\.5-lightning/, 1090],
+  [/^(meta-llama|mistralai|nvidia)\//, 1080],
+];
+// Models too small or too narrow to take over someone's work, and "~" names, which only point
+// at another model on the list. Never picked automatically.
+const LAST = /^(~|scaledown\/|liquid\/lfm|perplexity\/decider|respan\/|langchain\/)|rerank|safety|guard|embed/;
+export const canTakeOver = (m) => !LAST.test(m.id);
 
-function rank(id) {
-  const bare = id.replace(/^~/, "");
-  if (SKIP.some((p) => bare.startsWith(p))) return PREFERRED.length + 1;
-  const i = PREFERRED.findIndex((p) => bare.startsWith(p));
-  return i === -1 ? PREFERRED.length : i;
+function score(m) {
+  if (LAST.test(m.id)) return 0;
+  const measured = m.benchmarks?.design_arena?.find?.((x) => x.arena === "models" && x.category === "codecategories")?.elo;
+  return measured > 0 ? measured : PLACES.find(([re]) => re.test(m.id))?.[1] || 1000;
 }
 
 // Levels where the model has them, thinking on or off where it only has that.
@@ -26,13 +44,15 @@ function levelsOf(m) {
   return m.supported_parameters?.includes("reasoning") && m.reasoning?.mandatory === false ? SWITCH : [];
 }
 
-export function pickFreeModels(data) {
+export function pickFreeModels(data, now = Date.now()) {
   return (data || [])
     .filter((m) => typeof m.id === "string" && m.id.endsWith(":free"))
     .filter((m) => {
       const out = m.architecture?.output_modalities;
       return !out || out.includes("text");
     })
+    .filter((m) => !(Date.parse(m.expiration_date) <= now))
+    .sort((a, b) => score(b) - score(a) || (b.context_length || 0) - (a.context_length || 0) || String(a.name).localeCompare(String(b.name)))
     .map((m) => ({
       id: m.id,
       name: (m.name || m.id).replace(/\s*\(free\)\s*$/i, ""),
@@ -40,22 +60,44 @@ export function pickFreeModels(data) {
       vision: !!m.architecture?.input_modalities?.includes("image"),
       tools: Array.isArray(m.supported_parameters) ? m.supported_parameters.includes("tools") : null,
       levels: levelsOf(m),
-    }))
-    .sort((a, b) => rank(a.id) - rank(b.id) || (b.context || 0) - (a.context || 0) || a.name.localeCompare(b.name));
+      ...(Date.parse(m.expiration_date) ? { until: m.expiration_date } : {}), // the last day it is free
+    }));
+}
+
+// Free models can be down for hours. OpenRouter publishes how many requests to each one worked
+// in the last half hour, so one that mostly fails goes behind those that work.
+const WORKS = 50; // percent
+async function mostlyFails(id, fetchImpl) {
+  try {
+    const res = await fetchImpl(`${BASE}/models/${id}/endpoints`, { signal: AbortSignal.timeout(2500) });
+    const up = (await res.json()).data.endpoints.map((e) => e.uptime_last_30m).filter((n) => typeof n === "number");
+    return up.length > 0 && Math.max(...up) < WORKS;
+  } catch {
+    return false; // not known, so it keeps its place
+  }
 }
 
 let cache = null;
-export async function listFreeModels({ fetchImpl = fetch } = {}) {
-  if (cache && Date.now() - cache.at < 15 * 60_000) return cache.models;
+let loading = null;
+export function listFreeModels({ fetchImpl = fetch } = {}) {
+  if (cache && Date.now() - cache.at < 15 * 60_000) return Promise.resolve(cache.models);
+  loading ||= loadFreeModels(fetchImpl).finally(() => (loading = null));
+  return loading;
+}
+export async function loadFreeModels(fetchImpl) {
   const res = await fetchImpl(`${BASE}/models`);
   if (!res.ok) throw await errorFromResponse(res, "openrouter");
   const models = pickFreeModels((await res.json()).data);
-  cache = { models, at: Date.now() };
-  return models;
+  const down = new Set();
+  await Promise.all(models.filter(canTakeOver).slice(0, 12).map(async (m) => (await mostlyFails(m.id, fetchImpl)) && down.add(m.id)));
+  const at = (m) => (!canTakeOver(m) ? 2 : down.has(m.id) ? 1 : 0);
+  const sorted = models.map((m) => (down.has(m.id) ? { ...m, down: true } : m)).sort((a, b) => at(a) - at(b));
+  cache = { models: sorted, at: Date.now() };
+  return sorted;
 }
 
-export async function checkKey(account, { fetchImpl = fetch } = {}) {
-  const res = await fetchImpl(`${BASE}/key`, { headers: { Authorization: `Bearer ${account.key}` } });
+export async function checkKey(account, { fetchImpl = fetch, signal } = {}) {
+  const res = await fetchImpl(`${BASE}/key`, { signal, headers: { Authorization: `Bearer ${account.key}` } });
   if (!res.ok) throw await errorFromResponse(res, "openrouter");
   return (await res.json()).data;
 }
@@ -66,10 +108,19 @@ export async function* stream(account, req, opts) {
   }
   const { effort } = account;
   const effortBody = { reasoning: effort === "on" ? { enabled: true } : { effort: asSent(effort) } };
-  yield* streamChatCompletions(
-    { url: `${BASE}/chat/completions`, key: account.key, provider: "openrouter", extraHeaders: { "X-Title": "Stayember" }, effort, effortBody, ...req },
-    opts,
-  );
+  try {
+    yield* streamChatCompletions(
+      { url: `${BASE}/chat/completions`, key: account.key, provider: "openrouter", extraHeaders: { "X-Title": "Stayember" }, effort, effortBody, ...req },
+      opts,
+    );
+  } catch (e) {
+    // Free models come and go. Only the list tells that apart from other "not found" answers.
+    if (e.status === 404) {
+      const list = await listFreeModels(opts).catch(() => null);
+      if (list?.length && !list.some((m) => m.id === req.model)) throw new ProviderError("gone", "This model is no longer free on OpenRouter. Pick another one in Models", { provider: "openrouter", status: 404 });
+    }
+    throw e;
+  }
 }
 
 // One-click connect (OpenRouter's OAuth PKCE flow, openrouter.ai/docs/guides/overview/auth/oauth).

@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { ProviderError } from "../errors.js";
 import { toBlocks } from "./anthropic.js";
 import { killTree } from "../work/tools.js";
+import { claudeUsage } from "../usage.js";
 
 export const supportsTools = false; // Claude Code runs its own tools; it can't serve another app's tool calls
 export const ownTools = true; // so in the user's folder it works with those, not with Stayember's
@@ -362,9 +363,11 @@ async function* once(account, { model, messages, work, resume }, { signal, cwd, 
         } else if (ev.type === "system" && ev.subtype === "hook_response") {
           const m = /^stayember-effort:(\w+)/.exec(ev.stdout || "");
           if (m) yield { type: "meta", effort: m[1] };
-        } else if (ev.type === "rate_limit_event" && ev.rate_limit_info?.status === "rejected") {
+        } else if (ev.type === "rate_limit_event") {
+          const usage = claudeUsage(ev.rate_limit_info);
+          if (usage) yield { type: "usage", usage };
           // The plan is out. Don't let Claude Code sit and wait for the reset.
-          throw limitError(ev.rate_limit_info.resetsAt);
+          if (ev.rate_limit_info?.status === "rejected") throw limitError(ev.rate_limit_info.resetsAt);
         } else if (ev.type === "system" && ev.subtype === "api_retry" && (ev.usage_limit || ev.error === "rate_limit" || ev.error === "billing_error")) {
           throw limitError(ev.usage_limit?.resets_at);
         } else if (ev.type === "system" && ev.subtype === "api_retry" && ((cut && !work) || ev.attempt >= GIVE_UP_AFTER)) {

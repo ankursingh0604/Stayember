@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Store } from "./store.js";
-import { Engine, PROVIDER_NAMES, defaultProviders, targetLabel, mergeExact, continuationMessages, joinContinuation } from "./engine.js";
+import { Engine, MAX_MODELS, PROVIDER_NAMES, defaultProviders, targetLabel, mergeExact, continuationMessages, joinContinuation } from "./engine.js";
 import { TaskRunner } from "./tasks.js";
 import { ProviderError, plainMessage } from "./errors.js";
 import { WorkRunner } from "./work/runner.js";
@@ -130,6 +130,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       accounts,
       primary: s.primary,
       backups: s.backups,
+      maxModels: MAX_MODELS,
       onboarded: !!s.onboardedAt,
       settings: s.settings,
       status: engine.status(),
@@ -598,6 +599,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
         store.update((s) => {
           s.accounts[body.provider] = acct;
           delete s.cooldowns[body.provider];
+          if (s.usage) delete s.usage[body.provider]; // it may be another account
           if (!s.primary && body.provider !== "openrouter") s.primary = { provider: body.provider, model: null };
         });
         return json(res, 200, publicState());
@@ -650,6 +652,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
         store.update((s) => {
           if (body.provider === "openai" && s.accounts.openai) s.openaiClientId = s.accounts.openai.client_id;
           delete s.accounts[body.provider];
+          for (const k of Object.keys(s.usage || {})) if (k.split(":")[0] === body.provider) delete s.usage[k];
           if (s.primary?.provider === body.provider) s.primary = null;
           s.backups = s.backups.filter((b) => b.provider !== body.provider);
         });
@@ -667,14 +670,14 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
         return json(res, 200, publicState());
       }
 
-      // The setup guide: every model on offer, saving up to 3 picks (main, then backups),
+      // The setup guide: every model on offer, saving the picks (main, then backups),
       // and one tiny real question to a picked model.
       if (req.method === "GET" && p === "/api/catalog") {
         return json(res, 200, await buildCatalog({ state: store.state, providers, account: (x) => engine.account(x) }));
       }
       if (req.method === "POST" && p === "/api/setup") {
         const picks = [];
-        for (const raw of (Array.isArray(body.picks) ? body.picks : []).slice(0, 3)) {
+        for (const raw of (Array.isArray(body.picks) ? body.picks : []).slice(0, MAX_MODELS)) {
           const pick = usable(raw);
           if (!pick) return json(res, 400, { error: `${String(raw?.name || "A model").slice(0, 80)} isn't connected yet.` });
           if (!picks.some((x) => x.provider === pick.provider && x.model === pick.model)) picks.push(pick);
@@ -712,9 +715,12 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
         const list = (Array.isArray(body.backups) ? body.backups : [])
           .map(usable)
           .filter((b, i, all) => b && all.findIndex((x) => x?.provider === b.provider && x.model === b.model) === i)
-          .slice(0, store.state.settings.backupCount)
+          .slice(0, MAX_MODELS - 1)
           .map((b) => ({ provider: b.provider, model: b.model, name: b.name || b.model }));
-        store.update((s) => (s.backups = list));
+        store.update((s) => {
+          s.backups = list;
+          s.settings.backupCount = Math.max(s.settings.backupCount, list.length);
+        });
         return json(res, 200, publicState());
       }
 
@@ -773,13 +779,18 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       if (req.method === "GET" && p === "/api/chain") {
         const now = Date.now();
         const st = store.state;
-        const chain = (await engine.chain(url.searchParams.get("work") ? { work: true, tools: TOOLS } : {})).map((t) => ({
+        const targets = await engine.chain(url.searchParams.get("work") ? { work: true, tools: TOOLS } : {});
+        // The page asks again every few seconds, so it doesn't wait for OpenRouter's count.
+        const counted = engine.refreshUsage(targets);
+        if (url.searchParams.get("count")) await Promise.race([counted, new Promise((r) => setTimeout(r, 2500))]);
+        const chain = targets.map((t) => ({
           role: t.role,
           provider: t.provider,
           model: t.model,
           label: targetLabel(t),
           coolingUntil: engine.coolingUntil(t) > now ? engine.coolingUntil(t) : null,
           coolingReason: st.coolReasons?.[engine.cooldownKey(t)] || null,
+          usage: engine.usage(t),
           active: !!st.lastUsed && st.lastUsed.provider === t.provider && (st.lastUsed.model || "") === (t.model || ""),
         }));
         for (const t of chain) if (t.active && st.lastUsed.exact) t.exact = st.lastUsed.exact;

@@ -7,6 +7,7 @@
 import os from "node:os";
 import { FREE } from "./providers/free.js";
 import { pickModel } from "./providers/local.js";
+import { canTakeOver } from "./providers/openrouter.js";
 import { MODEL as ONLINE_MODEL, MODEL_NAME as ONLINE_NAME } from "./providers/online.js";
 
 const NEEDS = { "claude-code": "plan", openai: "plan", gemini: "key", anthropic: "key" };
@@ -30,9 +31,11 @@ const FREE_ABOUT = {
   "qwen/qwen3.8-27b": "Very fast, about 100 replies a day",
 };
 
-// Tools for other programs, not models to chat with; "~" entries repeat another model.
-const NOT_CHAT = /^(~|scaledown\/|liquid\/lfm|recursive\/)/;
-
+// "2027-01-07" -> "free until Jan 7"
+function freeUntil(day) {
+  const t = Date.parse(day || "");
+  return t ? `free until ${new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}` : "";
+}
 const memory = (n) => (n >= 1_000_000 ? "very long memory" : n >= 200_000 ? "long memory" : "");
 const within = (promise, ms) => {
   let timer;
@@ -55,8 +58,8 @@ export async function buildCatalog({ state, providers, account, totalmem = os.to
   }
   try {
     for (const m of await within(providers.openrouter.listFreeModels(), waitMs)) {
-      if (NOT_CHAT.test(m.id)) continue;
-      const about = ["Free through OpenRouter", memory(m.context), m.vision && "sees pictures"].filter(Boolean).join(", ");
+      if (!canTakeOver(m)) continue;
+      const about = [m.down ? "Often fails right now" : "Free through OpenRouter", memory(m.context), m.vision && "sees pictures", freeUntil(m.until)].filter(Boolean).join(", ");
       add({ provider: "openrouter", model: m.id, name: m.name.replace(/^[^:]+:\s*/, ""), about, tier: "free" });
     }
   } catch {

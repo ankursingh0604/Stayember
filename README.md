@@ -61,7 +61,7 @@ On Windows you can double-click `start-stayember.cmd` instead. Then open http://
 
 Use `127.0.0.1`, not `localhost`, because ChatGPT sign-in only returns to `127.0.0.1`. Tasks run only while Stayember and your computer are on. Unfinished ones resume when you start it again.
 
-The setup guide opens the first time. Pick up to 3 models, connect the accounts they need, and test them. Open it again any time with **Setup**.
+The setup guide opens the first time. Pick up to 6 models, connect the accounts they need, and test them. Open it again any time with **Setup**.
 
 ## Accounts it can use
 
@@ -85,7 +85,7 @@ The setup guide opens the first time. Pick up to 3 models, connect the accounts 
 ## How switching works
 
 1. Every message goes to your main model first.
-2. If it is out of usage, signed out or down, the same message goes to backup 1, then backup 2. Words already written are kept.
+2. If it is out of usage, signed out or down, the same message goes to backup 1, then backup 2, and so on. Words already written are kept.
 3. Stayember tries the main model again at its reset time, if the service gives one, or every 30 minutes.
 4. A backup that hits its own limit rests for 60 minutes.
 5. The chat shows which model answered, and the switch log lists every change.

@@ -1,6 +1,6 @@
-// The setup guide: see how Stayember works, pick up to 3 models, connect them, test them.
+// The setup guide: see how Stayember works, pick models, connect them, test them.
 // Connecting itself is done by the dialogs in app.js.
-const MAX = 3;
+const FEW = 3; // enough for one limit never to stop everything
 const STEPS = ["How it works", "Pick models", "Connect", "Ready"];
 const PROVIDERS = {
   openai: { name: "ChatGPT", how: "Needs ChatGPT Plus or Pro, OpenAI doesn't allow this with the Free or Go plan" },
@@ -27,7 +27,7 @@ const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 export function createOnboarding(ctx) {
   const { $, el, logo, brandOf, api, statusLine, plain } = ctx;
   let step = 0;
-  let picks = []; // up to 3 catalog models, main first
+  let picks = []; // catalog models, main first
   let catalog = null;
   let loadError = "";
   let filter = "all";
@@ -38,6 +38,7 @@ export function createOnboarding(ctx) {
   let loadRun = 0;
   const claude = { status: el("div", { className: "ob-status" }), btn: null };
 
+  const most = () => ctx.getState().maxModels;
   const connected = (p) => !!ctx.getState().accounts[p]?.connected;
   const btn = (className, textContent, onclick, props = {}) => el("button", { type: "button", className, textContent, onclick, ...props });
   const save = () => sessionStorage.setItem("stayember.obstate", JSON.stringify({ step, picks, extra }));
@@ -52,7 +53,7 @@ export function createOnboarding(ctx) {
     }
     const s = ctx.getState();
     const current = [s.primary, ...s.backups].filter((m) => m && m.model != null && connected(m.provider));
-    picks = (saved?.picks || current).slice(0, MAX);
+    picks = (saved?.picks || current).slice(0, most());
     step = saved?.step ?? at;
     extra = saved?.extra ?? show;
     filter = "all";
@@ -189,17 +190,17 @@ export function createOnboarding(ctx) {
     ];
   }
 
-  // ------------------------------------------------------------ 2. every model, pick up to 3
+  // ------------------------------------------------------------ 2. every model, pick some
   function toggle(m) {
     const i = picks.findIndex((p) => keyOf(p) === keyOf(m));
     if (i >= 0) picks.splice(i, 1);
-    else if (picks.length >= MAX) return flash();
+    else if (picks.length >= most()) return flash();
     else picks.push(m);
     refreshPick();
   }
   function flash() {
     const n = $("#ob-hint");
-    n.textContent = "You have 3 already, remove one to add another";
+    n.textContent = `You have ${most()} already, remove one to add another`;
     n.classList.add("bad");
   }
   function refreshPick() {
@@ -210,18 +211,23 @@ export function createOnboarding(ctx) {
     renderFoot();
     if (at) [...document.querySelectorAll("#ob-models [data-key]")].find((n) => n.dataset.key === at)?.focus();
   }
-  // Three free models from three different services, so one limit never stops them all.
+  // Models from different services, so one limit never stops them all: every account that is
+  // already connected, and others until there are three. Strongest first.
   function suggest() {
     const list = catalog.models;
     const own = list.find((m) => m.needs === "plan" && m.connected);
     const first = (p) => list.find((m) => m.provider === p && m.tier === "free");
-    picks = [own, first("gemini"), first("openrouter"), first("local"), first("zai")].filter(Boolean).slice(0, MAX);
+    const all = [own, ...["gemini", "openrouter", "zai", "groq", "local"].map(first)].filter(Boolean);
+    const easy = [own, ...["gemini", "openrouter", "local", "zai"].map(first)].filter(Boolean); // the least to sign up for
+    const use = new Set(all.filter((m) => m.connected));
+    for (const m of easy) if (use.size < FEW) use.add(m);
+    picks = all.filter((m) => use.has(m)).slice(0, most());
     refreshPick();
   }
 
   function hint() {
     const shared = new Set(picks.map((p) => p.provider)).size < picks.length;
-    const text = shared ? "Some of these share one account and can run out together, so mixing services is safer" : picks.length ? `${picks.length} of ${MAX} picked` : "";
+    const text = shared ? "Some of these share one account and can run out together, so mixing services is safer" : picks.length ? `${picks.length} of ${most()} picked` : "";
     return el("p", { id: "ob-hint", className: "small dim", role: "status", textContent: text });
   }
 
@@ -272,7 +278,7 @@ export function createOnboarding(ctx) {
       $("#ob-models").replaceWith(modelList());
     };
     return [
-      head("Pick up to 3 models", "Stayember uses them in the order you pick them, and moves to the next when one runs out"),
+      head(`Pick up to ${most()} models`, "Stayember uses them in the order you pick them, and moves to the next when one runs out"),
       el("div", { className: "pick-bar" }, el("div", { className: "seg" }, ...tabs), search, el("span", { className: "grow" }), btn("ghost-btn", "Pick for me", suggest, { disabled: !catalog })),
       hint(),
       modelList(),
@@ -353,7 +359,7 @@ export function createOnboarding(ctx) {
     let alone = null;
     if (list.length === 1 && catalog) {
       const spare = spareFor(picks, catalog.models);
-      const add = spare && picks.length < MAX ? btn("ghost-btn", `Add ${spare.name}`, () => (picks.push(spare), render())) : btn("ghost-btn", "Pick another model", () => go(1));
+      const add = spare && picks.length < most() ? btn("ghost-btn", `Add ${spare.name}`, () => (picks.push(spare), render())) : btn("ghost-btn", "Pick another model", () => go(1));
       alone = el("div", { className: "conn alone" }, el("div", { className: "g" }, el("b", { textContent: "Nothing takes over when it runs out" }), el("span", { className: "small dim", textContent: spare ? `${spare.name} is connected but not in use` : "Add a free model as a backup" })), add);
     }
     const skipped = picks.filter((m) => !connected(m.provider));

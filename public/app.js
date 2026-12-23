@@ -3,6 +3,7 @@ import { parseExport, readZipText } from "/importer.js";
 import { createOnboarding } from "/onboarding.js";
 import { md } from "/markdown.js";
 import { copiedKey } from "/keys.js";
+import { chainUsage, nearlyOut, NEARLY } from "/usage.js";
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -262,11 +263,14 @@ function renderTop() {
     );
   } else {
     const p = state.primary;
-    chip.className = "chip";
+    const main = chain.find((n) => n.role === "main");
+    const near = main && !main.coolingUntil ? nearlyOut(main.usage, time) : null;
+    chip.className = `chip${near ? " near" : ""}`;
     chip.replaceChildren(
       el("span", { className: "dot" }),
       p ? logo(brandOf(p.provider, p.model), 16) : null,
       p ? `${state.accounts[p.provider]?.name}${p.name || p.model ? ` · ${p.name || p.model}` : ""}` : "Ready",
+      near ? el("span", { className: "chip-use", title: near.text }, near.short, el("span", { className: "chip-reset", textContent: near.resets })) : null,
     );
   }
 }
@@ -295,22 +299,36 @@ function chainFacts(n) {
   return facts;
 }
 
-const COOL_TEXT = { limit: "Out of usage", auth: "Needs you to sign in again", transient: "Not answering" };
-const OUT_TEXT = { limit: "is out of usage", auth: "needs you to sign in again", transient: "isn't answering" };
+// What the service says is left, with a thin bar. Only some services report it.
+const usageRow = (l) => el("div", { className: `use${l.percent >= NEARLY ? " near" : ""}` }, el("span", { textContent: l.text }), el("div", { className: "bar" }, el("i", { style: `width:${l.bar}%` })));
+
+// A long list of free backups is folded. The models in use and the first few stay in view.
+const FOLD = 6;
+let allShown = false;
+
+const COOL_TEXT = { gone: "No longer free", limit: "Out of usage", auth: "Needs you to sign in again", transient: "Not answering" };
+const OUT_TEXT = { gone: "is no longer free", limit: "is out of usage", auth: "needs you to sign in again", transient: "isn't answering" };
 
 function renderChain() {
   const box = $("#chain");
   if (!chain.length) {
     box.replaceChildren(el("div", { className: "dim small", textContent: "Connect a model in Models to see it here" }));
+    drawn.delete("chain");
     return;
   }
+  // Redrawn only when something on it changes, so a link or button can be used in peace.
+  if (unchanged("chain", chain, autoBackups, allShown, Math.floor(Date.now() / (chain.some((n) => n.coolingUntil) ? 1000 : 60_000)))) return;
   const nodes = [];
   let backupN = 0;
   const anyActive = chain.some((n) => n.active);
+  const usage = chainUsage(chain, time);
+  const fold = chain.length > FOLD + 1 && !allShown;
   chain.forEach((n, i) => {
+    if (n.role !== "main") backupN++;
+    if (fold && i >= FOLD && !n.active) return;
     const active = n.active || (!anyActive && i === 0 && !n.coolingUntil);
     const cls = n.coolingUntil ? "cooling" : active ? "active" : "";
-    const role = n.role === "main" ? "Main" : `Backup ${++backupN}${autoBackups ? " · auto" : ""}`;
+    const role = n.role === "main" ? "Main" : `Backup ${backupN}${autoBackups ? " · auto" : ""}`;
     const stateText = n.coolingUntil
       ? `${COOL_TEXT[n.coolingReason] || "Out of usage"} · ${n.coolingReason && n.coolingReason !== "limit" ? "next try" : "back"} ${time(n.coolingUntil)} (${left(n.coolingUntil - Date.now())})`
       : active
@@ -322,11 +340,22 @@ function renderChain() {
         "div",
         { className: `node ${cls}` },
         logo(brandOf(n.provider, n.model, n.label), 32),
-        el("div", { className: "info" }, el("div", { className: "role", textContent: role }), el("div", { className: "label", textContent: n.label }), el("div", { className: "state", textContent: stateText }), ...chainFacts(n)),
+        el("div", { className: "info" }, el("div", { className: "role", textContent: role }), el("div", { className: "label", textContent: n.label }), el("div", { className: "state", textContent: stateText }), ...usage[i].map(usageRow), n.provider === "openai" ? el("a", { className: "use-link", href: "https://chatgpt.com/settings/usage", target: "_blank", rel: "noopener", textContent: "See what's left in ChatGPT" }) : null, ...chainFacts(n)),
         n.coolingUntil ? cdRing(`${n.provider}:${n.model}`, n.coolingUntil) : null,
       ),
     );
   });
+  if (chain.length > FOLD + 1) {
+    const more = el("button", { type: "button", className: "fm-link", textContent: allShown ? "Show fewer" : `Show all ${chain.length} models` });
+    more.setAttribute("aria-expanded", String(allShown));
+    more.onclick = () => {
+      allShown = !allShown;
+      drawn.delete("chain");
+      renderChain();
+      $("#chain .fm-link")?.focus();
+    };
+    nodes.push(more);
+  }
   box.replaceChildren(...nodes);
 }
 
@@ -1509,10 +1538,11 @@ $("#primary-model").onchange = async (e) => {
   refreshChain();
 };
 
+let addBackup = false; // one more row was asked for
 async function renderBackups() {
   const list = $("#backup-list");
   $("#retry-min").textContent = state.settings.retryMainMinutes;
-  const options = [{ value: "", label: "Automatic (Stayember's free models)" }];
+  const options = [{ value: "", label: "Automatic (the best free models you have connected)" }];
   if (state.accounts.local.connected && freeStatus?.local?.model) options.push({ value: `local|${freeStatus.local.model}`, label: `${freeStatus.local.model} (on this computer)`, name: freeStatus.local.model });
   for (const p of ["zai", "groq", "online"]) {
     if (!state.accounts[p].connected) continue;
@@ -1522,7 +1552,7 @@ async function renderBackups() {
   }
   if (state.accounts.openrouter.connected) {
     try {
-      for (const m of await modelsFor("openrouter")) options.push({ value: `openrouter|${m.id}`, label: `${m.name} (free)`, name: m.name });
+      for (const m of await modelsFor("openrouter")) options.push({ value: `openrouter|${m.id}`, label: `${m.name} (free${m.down ? ", often fails right now" : ""})`, name: m.name });
     } catch (e) {
       notice(`Couldn't load free models: ${e.message}`, true);
     }
@@ -1542,9 +1572,12 @@ async function renderBackups() {
   }
   const rows = [];
   const selects = [];
-  for (let i = 0; i < state.settings.backupCount; i++) {
+  const most = state.maxModels - 1;
+  const count = Math.min(most, Math.max(1, state.backups.length + (addBackup ? 1 : 0)));
+  addBackup = false;
+  for (let i = 0; i < count; i++) {
     const cur = state.backups[i] ? `${state.backups[i].provider}|${state.backups[i].model}` : "";
-    const sel = el("select", {}, ...options.map((o) => el("option", { value: o.value, textContent: o.label, selected: o.value === cur })));
+    const sel = el("select", { ariaLabel: `Backup ${i + 1}` }, ...options.map((o) => el("option", { value: o.value, textContent: i && !o.value ? "None" : o.label, selected: o.value === cur })));
     const slot = el("span", { className: "logo-slot" });
     const paintLogo = () => {
       const [prov, ...rest] = sel.value.split("|");
@@ -1553,10 +1586,23 @@ async function renderBackups() {
     paintLogo();
     sel.onchange = async () => {
       paintLogo();
+      // Automatic is for all backups together.
+      if (i === 0 && !sel.value) for (const s of selects) s.value = "";
       await saveBackups();
+      await renderBackups();
+      list.querySelectorAll("select")[Math.min(i, state.backups.length)]?.focus();
     };
     selects.push(sel);
     rows.push(el("div", { className: "backup-row" }, el("span", { className: "num", textContent: `Backup ${i + 1}` }), slot, sel));
+  }
+  if (state.backups.length && count <= state.backups.length && count < most) {
+    const add = el("button", { type: "button", className: "ghost-btn", textContent: "Add another backup" });
+    add.onclick = async () => {
+      addBackup = true;
+      await renderBackups();
+      [...list.querySelectorAll("select")].at(-1)?.focus();
+    };
+    rows.push(add);
   }
   list.replaceChildren(...rows);
   async function saveBackups() {
@@ -1826,6 +1872,7 @@ async function refreshChain() {
   } catch {
     // Keep showing the last known order.
   }
+  renderTop();
   renderChain();
   renderEffortChip();
   renderTelemetry();

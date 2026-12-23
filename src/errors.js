@@ -1,8 +1,11 @@
+import { nextUtcDay } from "./usage.js";
+
 // Every provider turns its failures into a ProviderError with one of these kinds,
 // so the router can decide what to do without knowing provider details.
 //   limit     - the account or model is out of usage (offer the free fallback)
 //   auth      - credentials missing, expired or revoked (ask to reconnect)
 //   transient - temporary outage; try again later, keep credentials
+//   gone      - the service no longer offers this model; use another one
 //   rejected  - the request itself was refused; don't resend it unchanged
 //   other     - anything else
 export class ProviderError extends Error {
@@ -58,6 +61,7 @@ export async function errorFromResponse(res, provider) {
   } catch {}
   const name = NAMES[provider] || "The service";
   // Web pages and unknown JSON are never shown: they mean nothing to the reader.
+  let detail; // the service's own error, for limits
   let message = `${name} ${res.status >= 500 ? "isn't answering right now" : "refused the request"} (error ${res.status}).`;
   if (text.trim() && !/^\s*[<{[]/.test(text)) message = text.trim().slice(0, 500);
   let code;
@@ -69,6 +73,7 @@ export async function errorFromResponse(res, provider) {
       message = body.error_description || err;
       if (!/\s/.test(err)) code = err;
     } else if (err) {
+      detail = err;
       message = err.message || message;
       code = err.code || err.status || err.type;
     } else if (typeof body.detail === "string") {
@@ -83,15 +88,43 @@ export async function errorFromResponse(res, provider) {
     status: res.status,
     code,
   });
+  if (provider === "openrouter" && res.status === 429) aboutOpenRouter(err, detail, res.headers);
   return aboutLimit(err, res.headers?.get?.("retry-after"));
 }
 
+// OpenRouter counts free requests for the whole account, 20 a minute and 50 or 1,000 a day, so
+// when they are used up no other free model there will answer either (err.wholeAccount). The
+// company running one model can also be too busy, which says nothing about the other models.
+// https://openrouter.ai/docs/api/reference/limits
+function aboutOpenRouter(err, detail, headers, now = Date.now()) {
+  const { metadata = {} } = detail || {};
+  const own = Object.fromEntries(Object.entries(metadata.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+  const header = (name) => own[name] ?? headers?.get?.(name);
+  const daily = /free-models-per-day/i.test(err.message);
+  const minute = /free-models-per-min/i.test(err.message);
+  if (daily || minute || header("x-ratelimit-limit") != null) {
+    err.wholeAccount = true;
+    // Its documentation doesn't say if this is in seconds or milliseconds, but the size does.
+    const n = Number(header("x-ratelimit-reset"));
+    const at = n > 1e12 ? n : n > 1e9 ? n * 1000 : 0;
+    if (at > now && at - now <= 86_400_000) err.resetsAt = at;
+    else if (daily) err.resetsAt = nextUtcDay(now);
+    else if (minute) err.resetsAt = now + 60_000;
+    err.message = daily ? "Today's free requests on OpenRouter are used up." : "OpenRouter's limit for free requests is reached for now.";
+  } else if (metadata.provider_code || /upstream|provider returned error/i.test(err.message)) {
+    err.kind = "transient";
+    err.message = "This free model has too many users right now.";
+  }
+}
+
 // An error a service sends inside a reply that has already started.
-export function errorInReply({ code, status_code, message, type } = {}, provider) {
+export function errorInReply({ code, status_code, message, type, metadata } = {}, provider) {
   let kind = kindFromCode(code, status_code);
   if (kind === "other") kind = kindFromCode(type);
   const status = [status_code, Number(code)].find((n) => n >= 400 && n < 600);
-  return aboutLimit(new ProviderError(kind, message || `${NAMES[provider] || "The service"} stopped before the reply was finished.`, { provider, status, code }));
+  const err = new ProviderError(kind, message || `${NAMES[provider] || "The service"} stopped before the reply was finished.`, { provider, status, code });
+  if (provider === "openrouter" && kind === "limit" && status === 429) aboutOpenRouter(err, { metadata });
+  return aboutLimit(err);
 }
 
 // Says a used-up limit in plain words, and notes when it is over if the service told us.
@@ -112,6 +145,6 @@ function aboutLimit(err, retryAfter) {
   }
   // Groq's text names the account's internal number and token counts.
   if (provider === "groq" && err.kind === "limit") err.message = "Groq's usage limit for this model is reached for now.";
-  if (wait > 0 && wait < 86_400) err.resetsAt = Date.now() + wait * 1000;
+  if (wait > 0 && wait < 86_400 && !err.wholeAccount) err.resetsAt = Date.now() + wait * 1000;
   return err;
 }

@@ -9,6 +9,7 @@ import readline from "node:readline";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { cmdWork } from "./work.js";
+import { chainUsage, NEARLY } from "../public/usage.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, "..");
@@ -45,6 +46,8 @@ function ago(ms) {
   return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
 }
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// Weekly limits reset on another day, so that day is named.
+const soon = (t) => (new Date(t).toDateString() === new Date().toDateString() ? clock(t) : `${new Date(t).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${clock(t)}`);
 
 // ------------------------------------------------------------------ server
 async function api(method, p, body, { signal } = {}) {
@@ -345,7 +348,7 @@ async function printHistory() {
 // ------------------------------------------------------------------ status & models
 async function cmdStatus() {
   await ensureServer();
-  const [st, { chain, autoBackups }] = await Promise.all([api("GET", "/api/state"), api("GET", "/api/chain")]);
+  const [st, { chain, autoBackups }] = await Promise.all([api("GET", "/api/state"), api("GET", "/api/chain?count=1")]);
   out(c.bold("Accounts"));
   for (const [p, a] of Object.entries(st.accounts)) {
     const short = Object.entries(ALIASES).find(([, v]) => v === p)?.[0];
@@ -353,9 +356,11 @@ async function cmdStatus() {
   }
   out(c.bold("\nFailover chain") + c.dim(autoBackups ? "  (backups picked automatically)" : ""));
   if (!chain.length) out(c.dim("  Nothing yet. Connect an account first."));
+  const usage = chainUsage(chain, soon);
   chain.forEach((t, i) => {
-    const state = t.coolingUntil ? c.yellow(`${{ auth: "needs you to sign in again, next try", transient: "not answering, next try" }[t.coolingReason] || "out of usage, back"} in ${ago(t.coolingUntil - Date.now())} (${clock(t.coolingUntil)})`) : c.green("ready");
+    const state = t.coolingUntil ? c.yellow(`${{ gone: "no longer free, next try", auth: "needs you to sign in again, next try", transient: "not answering, next try" }[t.coolingReason] || "out of usage, back"} in ${ago(t.coolingUntil - Date.now())} (${clock(t.coolingUntil)})`) : c.green("ready");
     out(`  ${i + 1}. ${t.active ? c.cyan("▶ ") : "  "}${t.label} ${c.dim(`[${t.role}]`)}  ${state}`);
+    for (const l of usage[i]) out(`       ${l.percent >= NEARLY ? c.yellow(l.text) : c.dim(l.text)}`);
   });
   const active = st.tasks.filter((t) => ["queued", "running", "waiting"].includes(t.status));
   if (active.length) out(c.bold("\nTasks running: ") + active.length + c.dim("  (stayember tasks)"));
@@ -698,7 +703,7 @@ ${c.bold("Other")}
   stayember update                  get the newest version
   stayember uninstall               remove Stayember (your chats are kept)`;
 
-const startWork = (args) => cmdWork(args, { api, base: BASE, ensureServer, c, out, fail, version: VERSION, clock, commands: { status: cmdStatus, use: cmdUse, effort: cmdEffort, models: cmdModels } });
+const startWork = (args) => cmdWork(args, { api, base: BASE, ensureServer, c, out, fail, version: VERSION, clock, soon, commands: { status: cmdStatus, use: cmdUse, effort: cmdEffort, models: cmdModels } });
 
 async function main(argv) {
   const [cmd = "work", ...args] = argv;

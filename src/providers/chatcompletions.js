@@ -5,9 +5,11 @@
 //   { type: "text", text }
 //   { type: "tool", index, id?, name?, arguments? }   (pieces of a tool call)
 //   { type: "finish", reason }                       ("stop" | "tool_calls" | "length")
+//   { type: "usage", usage }                         (what is left, see usage.js; kept by the engine)
 import { ProviderError, errorFromResponse, errorInReply } from "../errors.js";
 import { readSSE } from "../sse.js";
 import { asSent, refusesEffort } from "../effort.js";
+import { groqUsage } from "../usage.js";
 
 // Internal messages already use the chat-completions shape; keep only known fields.
 // Gemini signs its tool calls and refuses a conversation where a signature is missing, so
@@ -55,6 +57,8 @@ export async function* streamChatCompletions(
     res = await post({});
     if (!res.ok) throw await errorFromResponse(res, provider);
   }
+  const usage = provider === "groq" && groqUsage(res.headers);
+  if (usage) yield { type: "usage", usage };
   if (effort) yield { type: "meta", effort };
   let finish = null;
   let done = false;

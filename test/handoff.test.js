@@ -167,7 +167,7 @@ test("chat: when every model's connection drops, the reply is still finished, an
   };
   const s = await start(providers);
   t.after(() => s.app.close());
-  s.store.update((st) => (st.settings.backupCount = 1));
+  s.store.update((st) => (st.backups = [{ provider: "openrouter", model: "z-ai/glm-5.3:free", name: "GLM 5.3" }]));
   const ev = await events(await s.post("/api/chat", { text: "hi" }));
   const last = ev.at(-1);
   assert.equal(last.type, "done", JSON.stringify(last));

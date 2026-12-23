@@ -94,6 +94,9 @@ code { font-family: var(--mono); font-size: 12.5px; background: rgba(92, 225, 23
 .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); animation: pulse 2s infinite; }
 .chip.backup { border-color: rgba(255, 181, 71, 0.45); }
 .chip.backup .dot { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+.chip.near .dot { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+.chip-use { color: var(--amber); }
+@media (max-width: 1100px) { .chip-reset { display: none; } }
 .chip.off .dot { background: var(--faint); box-shadow: none; animation: none; }
 @keyframes pulse { 50% { opacity: .35; } }
 #notice { margin: 10px 26px 0; padding: 10px 14px; border-radius: 10px; background: rgba(92, 225, 230, 0.08); border: 1px solid rgba(92, 225, 230, 0.25); }
@@ -438,6 +441,12 @@ option { background: #0d1426; }
 .node .info { flex: 1; min-width: 0; }
 .node .label { font-size: 13px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node .state { font-family: var(--mono); font-size: 10.5px; color: var(--faint); margin-top: 2px; letter-spacing: .04em; }
+.use { margin: 5px 0 6px; font-size: 11.5px; color: var(--dim); line-height: 1.4; }
+.use .bar { height: 3px; margin-top: 3px; }
+.use.near { color: var(--amber); }
+.use.near .bar > i { background: var(--amber); box-shadow: none; }
+.use-link { display: block; margin-top: 4px; font-size: 11.5px; }
+#chain > .fm-link { margin-top: 10px; }
 .node .role { font-family: var(--mono); font-size: 10px; color: var(--faint); text-transform: uppercase; letter-spacing: .1em; }
 .node.active { border-color: rgba(92, 225, 230, 0.55); background: rgba(92, 225, 230, 0.08); box-shadow: 0 0 26px rgba(92, 225, 230, 0.14); }
 .node.active .state { color: var(--cyan); }

@@ -169,20 +169,20 @@ test("expired ChatGPT token is refreshed; a dead refresh token asks to sign in a
 });
 
 // ---------------------------------------------------------------- free models
-test("only :free text models are offered, GLM and DeepSeek first", () => {
+test("only :free text models are offered, best first", () => {
   const models = openrouter.pickFreeModels([
     { id: "meta-llama/llama-3.3-70b-instruct:free", name: "Llama 3.3 70B (free)" },
     { id: "openai/gpt-5", name: "Paid" },
     { id: "deepseek/deepseek-chat-v3:free", name: "DeepSeek V3 (free)" },
-    { id: "z-ai/glm-4.5-air:free", name: "GLM 4.5 Air (free)" },
+    { id: "z-ai/glm-5.3:free", name: "GLM 5.3 (free)" },
     { id: "x/image:free", name: "Img", architecture: { output_modalities: ["image"] } },
   ]);
   assert.deepEqual(models.map((m) => m.id), [
-    "z-ai/glm-4.5-air:free",
+    "z-ai/glm-5.3:free",
     "deepseek/deepseek-chat-v3:free",
     "meta-llama/llama-3.3-70b-instruct:free",
   ]);
-  assert.equal(models[0].name, "GLM 4.5 Air");
+  assert.equal(models[0].name, "GLM 5.3");
 });
 
 test("paid OpenRouter models are refused", async () => {

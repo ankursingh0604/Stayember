@@ -30,12 +30,12 @@ test("limit on the main account switches to the first free backup in the same re
   assert.match(store.state.activity[0].text, /Switched to GLM 4.5 Air/);
 });
 
-test("only 2 backups are used, then 'out' with a retry time", async () => {
+test("every free backup is tried once, then 'out' with a retry time", async () => {
   const { engine, fake } = setup({ openai: [{ error: "limit" }], openrouter: [{ error: "limit" }, { error: "limit" }] });
   await assert.rejects(engine.complete(ask), (e) => e.kind === "out" && e.nextTryAt > 0);
   assert.deepEqual(
     fake.calls.map((c) => c.model),
-    ["gpt-x", "z-ai/glm-4.5-air:free", "deepseek/deepseek-chat:free"],
+    ["gpt-x", "z-ai/glm-4.5-air:free", "deepseek/deepseek-chat:free", "qwen/qwen3:free"],
   );
 });
 

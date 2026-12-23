@@ -1,7 +1,7 @@
 // The failover engine. Every request (chat, background task, or another app through
 // the /v1 endpoint) goes through here.
 //
-// Order: the user's main account first, then their backup models (2 by default).
+// Order: the user's main account first, then their backup models.
 // When a model runs out of usage, signs out, or is down, it is put on a cooldown and
 // the same request moves to the next model right away, with no user action. When the
 // main account's cooldown ends, the next request tries it first again.
@@ -10,6 +10,7 @@ import * as openai from "./providers/openai.js";
 import * as gemini from "./providers/gemini.js";
 import * as anthropic from "./providers/anthropic.js";
 import * as openrouter from "./providers/openrouter.js";
+import { canTakeOver } from "./providers/openrouter.js";
 import * as claudecode from "./providers/claudecode.js";
 import * as local from "./providers/local.js";
 import * as online from "./providers/online.js";
@@ -18,6 +19,7 @@ import path from "node:path";
 import { attachFiles, capacity } from "./files/prompt.js";
 import { fitWork } from "./work/fit.js";
 import { fitLevel, knownLevels } from "./effort.js";
+import { openrouterUsage, usageKey, usageView } from "./usage.js";
 
 export const PROVIDER_NAMES = {
   openai: "ChatGPT",
@@ -38,6 +40,12 @@ export const defaultProviders = { openai, gemini, anthropic, openrouter, "claude
 export const PLAN_SIGN_INS = ["openai", "claude-code"];
 // Free backups Stayember provides itself; users don't connect anything for these.
 export const BUILT_IN = ["local"];
+
+// The main model and its backups together, when the user picks them.
+export const MAX_MODELS = 6;
+// Free OpenRouter models used when the user picks no backups. The day's requests are shared,
+// but each model can be busy or down by itself.
+const AUTO_OPENROUTER = 4;
 
 const MIN = 60_000;
 const AGAIN_AFTER = [2000, 8000];
@@ -226,16 +234,18 @@ export class Engine {
       // from the free models dialog (acct.free) are used without the user picking them.
       if (!acct || s.primary?.provider === provider || (provider !== "openrouter" && !acct.free)) continue;
       try {
-        const models = provider === "openrouter" ? await this.providers.openrouter.listFreeModels() : acct.models;
+        const models = provider === "openrouter" ? (await this.providers.openrouter.listFreeModels()).filter(canTakeOver) : acct.models;
         free.push(
           ...models
             .filter((m) => !needsTools || m.tools !== false)
-            .slice(0, this.settings.backupCount)
+            .slice(0, AUTO_OPENROUTER)
             .map((m) => ({ provider, model: m.id, name: m.name })),
         );
       } catch {}
     }
-    return [...free, ...this.builtInBackups(needsTools)];
+    // The small "lite" models only when the stronger ones are out.
+    const small = (m) => /-lite$/.test(m.model);
+    return [...free.filter((m) => !small(m)), ...free.filter(small), ...this.builtInBackups(needsTools)];
   }
 
   async chain(request = {}) {
@@ -272,11 +282,13 @@ export class Engine {
       return;
     }
     const minutes =
-      err.kind === "transient"
-        ? 2
-        : t.role === "main"
-          ? this.settings.retryMainMinutes
-          : this.settings.backupCooldownMinutes;
+      err.kind === "gone"
+        ? 12 * 60
+        : err.kind === "transient"
+          ? 2
+          : t.role === "main"
+            ? this.settings.retryMainMinutes
+            : this.settings.backupCooldownMinutes;
     this.store.update((s) => {
       s.cooldowns[this.cooldownKey(t)] = this.now() + minutes * MIN;
     });
@@ -367,6 +379,10 @@ export class Engine {
         let step;
         while (!(step = await prep.next()).done) yield { ...step.value, label: targetLabel(t), provider: t.provider, model: t.model || "" };
         for await (const ev of this.providers[t.provider].stream(acct, { ...rest, messages: step.value, model: t.model }, { signal })) {
+          if (ev.type === "usage") {
+            this.noteUsage(t, ev.usage);
+            continue;
+          }
           if (ev.type === "meta") {
             if (started) quiet || this.noteExact(ev);
             else {
@@ -386,6 +402,7 @@ export class Engine {
           yield ev;
         }
         this.dropped.delete(this.cooldownKey(t));
+        if (t.provider === "openrouter") this.askUsageSoon = true;
         if (again) this.store.update((s) => delete s.cooldowns[this.cooldownKey(t)]);
         return;
       } catch (error) {
@@ -393,7 +410,10 @@ export class Engine {
         const err = error instanceof ProviderError ? error : new ProviderError("other", plainMessage(error), { provider: t.provider });
         // Whatever stopped a reply halfway, the next model finishes it instead of this one again.
         if (started && err.kind === "other") err.kind = "transient";
-        if (["limit", "auth", "transient"].includes(err.kind)) this.coolDown(t, err);
+        if (["limit", "auth", "transient", "gone"].includes(err.kind)) this.coolDown(t, err);
+        // The allowance is shared, so its other models would only refuse one after another.
+        if (err.wholeAccount) for (const x of targets) if (x.provider === t.provider && x !== t && !(this.coolingUntil(x) > this.now())) this.coolDown(x, err);
+        if (t.provider === "openrouter") this.askUsageSoon = true;
         if (err.kind === "transient" && !err.resetsAt && (started || [500, 502, 503, 529].includes(err.status))) this.noteDropped(t);
         if (started) {
           // Part of the reply was already sent; the caller retries, and the retry skips this model.
@@ -452,6 +472,38 @@ export class Engine {
     this.store.update((s) => {
       if (s.lastUsed) s.lastUsed = { ...s.lastUsed, exact: mergeExact(s.lastUsed.exact, ev) };
     });
+  }
+
+  // What a service reported about the plan or allowance behind a model (see usage.js).
+  noteUsage(t, usage) {
+    // A long job reports the same figures again and again.
+    const { at = 0, ...last } = this.store.state.usage?.[usageKey(t)] || {};
+    if (this.now() - at < MIN && JSON.stringify(last) === JSON.stringify(usage)) return;
+    this.store.update((s) => ((s.usage ||= {})[usageKey(t)] = { ...usage, at: this.now() }));
+  }
+
+  usage(t) {
+    return usageView(this.store.state, t, this.now());
+  }
+
+  // Asks OpenRouter how many of today's free requests are left. It costs none of them. Asked
+  // again soon after a reply and otherwise every few minutes, only while someone is looking.
+  async refreshUsage(targets) {
+    if (!targets.some((t) => t.provider === "openrouter")) return;
+    const { key } = this.store.state.accounts.openrouter || {};
+    if (!key) return;
+    const age = this.now() - (this.usageAsked?.key === key ? this.usageAsked.at : 0);
+    if (age < (this.askUsageSoon ? 10_000 : 5 * MIN)) return this.usageAsked.done;
+    this.askUsageSoon = false;
+    const asked = (this.usageAsked = { key, at: this.now() });
+    asked.done = (async () => {
+      try {
+        const usage = openrouterUsage(await this.providers.openrouter.checkKey({ key }, { signal: AbortSignal.timeout(10_000) }), this.now());
+        // The account may have been changed or removed meanwhile.
+        if (usage && this.store.state.accounts.openrouter?.key === key) this.noteUsage({ provider: "openrouter" }, usage);
+      } catch {} // the last figure stays until its day is over
+    })();
+    return asked.done;
   }
 
   // Runs a request to completion and returns the assembled reply.

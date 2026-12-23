@@ -73,7 +73,7 @@ async function appWith(t, { store = connectedStore(), script = {}, checkFreeKey,
   return { app, store, post, fp };
 }
 
-test("connecting free models puts them in the backup chain, biggest memory first", async (t) => {
+test("connecting free models puts them in the backup chain, the strongest first", async (t) => {
   const { app, store, post } = await appWith(t, { checkFreeKey: async (p) => FREE[p].models });
   assert.equal((await post("/api/free/connect", { provider: "groq", key: "gsk_1" })).status, 200);
   await post("/api/free/connect", { provider: "gemini", key: "g1" });
@@ -81,7 +81,8 @@ test("connecting free models puts them in the backup chain, biggest memory first
   assert.ok(!JSON.stringify(st).includes("gsk_1")); // keys never go to the page
   assert.equal(store.state.primary.provider, "openai"); // the main model stays the main model
   const chain = await app.engine.chain();
-  assert.deepEqual(chain.map((x) => x.provider), ["openai", "gemini", "gemini", "zai", "zai", "openrouter", "openrouter", "groq", "groq"]);
+  assert.deepEqual(chain.map((x) => x.provider), ["openai", "gemini", "gemini", "openrouter", "openrouter", "openrouter", "zai", "zai", "groq", "groq", "gemini"]);
+  assert.equal(chain.at(-1).model, "gemini-3.5-flash-lite", "the small one only when the others are out");
   // A free model can be the main one too, but only the free models on the list.
   assert.equal((await post("/api/primary", { provider: "groq", model: "paid-model" })).status, 400);
   assert.equal((await post("/api/primary", { provider: "groq" })).status, 200);

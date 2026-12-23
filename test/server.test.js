@@ -105,7 +105,7 @@ test("tasks can be created, read and paused through the API", async (t) => {
   assert.equal(got.status, "paused");
 });
 
-test("backups only accept connected accounts and free OpenRouter models, max 2", async (t) => {
+test("backups only accept connected accounts and free OpenRouter models, up to 5", async (t) => {
   const s = await start({});
   t.after(() => s.app.close());
   const r = await s.post("/api/backups", {
@@ -114,10 +114,12 @@ test("backups only accept connected accounts and free OpenRouter models, max 2",
       { provider: "gemini", model: "gemini-flash" },
       { provider: "openrouter", model: "a:free" },
       { provider: "openrouter", model: "b:free" },
-      { provider: "openrouter", model: "c:free" },
+      ...["c", "d", "e", "f"].map((m) => ({ provider: "openrouter", model: `${m}:free` })),
     ],
   });
-  assert.deepEqual((await r.json()).backups.map((b) => b.model), ["a:free", "b:free"]);
+  assert.deepEqual((await r.json()).backups.map((b) => b.model), ["a:free", "b:free", "c:free", "d:free", "e:free"]);
+  // All of them are really used, also by someone who had only 2 before.
+  assert.equal((await s.app.engine.chain()).length, 6);
 });
 
 test("Claude's default model and the free online model can be backups, and none is listed twice", async (t) => {

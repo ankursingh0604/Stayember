@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { defaultDataDir } from "../src/store.js";
+import { nearlyOut } from "../public/usage.js";
 
 const tty = !!(process.stdin.isTTY && process.stdout.isTTY);
 
@@ -81,7 +82,7 @@ class Input {
   }
 }
 
-export async function cmdWork(args, { api, base, ensureServer, c, out, fail, version, clock, commands }) {
+export async function cmdWork(args, { api, base, ensureServer, c, out, fail, version, clock, soon, commands }) {
   await ensureServer();
   let key = "";
   try {
@@ -318,6 +319,22 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
     }
   }
 
+  // A word before the next request when the main model's plan is nearly used up. Said again only
+  // when 5% more is gone or another limit is the closest one.
+  let warned = null;
+  async function usageNote() {
+    // Never a reason to keep the user waiting.
+    const r = await api("GET", "/api/chain?work=1", undefined, { signal: AbortSignal.timeout(1500) }).catch(() => null);
+    if (!r) return;
+    const main = r.chain.find((t) => t.role === "main");
+    const near = main && !main.coolingUntil ? nearlyOut(main.usage, soon) : null;
+    if (!near) return void (warned = null);
+    const key = `${main.label} ${near.key}`;
+    if (warned?.key === key && near.percent < warned.percent + 5) return;
+    warned = { key, percent: near.percent };
+    out(c.yellow(`${main.label}: ${near.text}`));
+  }
+
   async function command(line) {
     const [cmd, ...rest] = line.slice(1).split(/\s+/);
     if (["quit", "exit", "q"].includes(cmd)) return leave();
@@ -357,7 +374,10 @@ export async function cmdWork(args, { api, base, ensureServer, c, out, fail, ver
       if (first) {
         out(`${c.green("›")} ${safe(first)}`);
         first = "";
-      } else line = await input.next(more.length ? c.dim("… ") : `\n${c.green("› ")}`);
+      } else {
+        if (!more.length) await usageNote();
+        line = await input.next(more.length ? c.dim("… ") : `\n${c.green("› ")}`);
+      }
       if (line === null) break;
       if (line.endsWith("\\")) {
         more.push(line.slice(0, -1));
