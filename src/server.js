@@ -13,6 +13,7 @@ import { FileStore } from "./files/store.js";
 import { FREE, checkFree } from "./providers/free.js";
 import { EFFORTS } from "./providers/claudecode.js";
 import { isLevel } from "./effort.js";
+import { Namer } from "./names.js";
 import { buildCatalog } from "./catalog.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +49,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
   const engine = new Engine(store, { providers, files });
   const tasks = new TaskRunner(store, engine, { autoStart: autoStartTasks });
   const work = new WorkRunner(store, engine, { files });
+  const namer = new Namer({ store, engine, providers });
   const choices = new Map(); // terminal window -> what its user allowed without asking again
   const pendingSignIns = new Map(); // state -> pending OAuth data
   // Prepares a ChatGPT sign-in and returns the address of OpenAI's sign-in page.
@@ -186,6 +188,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
   // (a saved message) to carry on with instead of writing a new one.
   const writing = new Set(); // chats with a reply being written
   async function streamChat(res, conversationId, first, resume = null) {
+    namer.pause();
     res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
     const controller = new AbortController();
     const emit = (ev) => res.write(`${JSON.stringify(ev)}\n`);
@@ -198,6 +201,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       settled = true;
       if (!store.getConversation(conversationId)) return null; // the chat was deleted meanwhile
       if (resume) convo.messages = convo.messages.filter((m) => m.id !== resume.id);
+      if (!message.failed) namer.add(conversationId, { provider: message.provider, model: message.model });
       return store.addMessage(conversationId, { role: "assistant", ...message });
     };
     const saveCutShort = (extra) => {
@@ -211,6 +215,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       if (!settled) saveCutShort(resume ? { failed: true } : {});
       settled = true;
       writing.delete(conversationId);
+      namer.resume();
     });
     const history = () => trimHistory(convo.messages.filter((m) => m.id !== resume?.id).map(({ role, content, files }) => ({ role, content, ...(files?.length ? { files } : {}) })));
     // If a model runs out mid-reply, the text so far stays on screen and the next
@@ -807,7 +812,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
         let id = body.conversationId;
         if (!id || !store.getConversation(id)) id = store.createConversation().id;
         const userMessage = store.addMessage(id, { role: "user", content: text, ...(sent.length ? { files: sent } : {}) });
-        if (!text && store.getConversation(id).messages.length === 1) store.renameConversation(id, files.get(sent[0]).name);
+        if (!text && store.getConversation(id).messages.length === 1) store.renameConversation(id, files.get(sent[0]).name, { keepAuto: true });
         return streamChat(res, id, { type: "start", conversationId: id, userMessage: withFiles(userMessage) });
       }
 
@@ -848,6 +853,7 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
     },
     close() {
       tasks.stop();
+      namer.close();
       work.close();
       files.close();
       server.close();

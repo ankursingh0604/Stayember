@@ -8,6 +8,10 @@ export function tmpStore() {
   return new Store(fs.mkdtempSync(path.join(os.tmpdir(), "stayember-test-")));
 }
 
+// The small extra request that names a new chat (src/names.js). The scripted models give it
+// an empty answer without using up a step; test/names.test.js covers it.
+export const isNaming = (req) => /short name for a list of chats/.test(String(req.messages.at(-1).content));
+
 // Scripted fake providers. script[provider] is a list of steps, one per call:
 //   { text: "..." }                 reply with this text
 //   { tool: {id, name, arguments} } reply with a tool call
@@ -18,6 +22,7 @@ export function fakeProviders(script = {}) {
   const calls = [];
   const make = (name) => ({
     async *stream(acct, req) {
+      if (isNaming(req)) return;
       calls.push({ provider: name, model: req.model, messages: req.messages, tools: req.tools });
       let step = (script[name] || []).shift();
       if (typeof step === "function") step = step(req);

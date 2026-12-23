@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
 import { whenText } from "../src/engine.js";
 import { ProviderError } from "../src/errors.js";
-import { connectedStore, fakeProviders, tmpStore } from "./helpers.js";
+import { connectedStore, fakeProviders, isNaming, tmpStore } from "./helpers.js";
 
 async function chat(script, texts = ["hi"]) {
   const store = connectedStore();
@@ -55,6 +55,7 @@ async function slowServer(steps) {
   const fake = fakeProviders({});
   const seen = [];
   fake.providers.openai.stream = async function* (_a, req, { signal }) {
+    if (isNaming(req)) return;
     seen.push(req.messages);
     const step = steps.shift();
     for (const w of step.words || []) {

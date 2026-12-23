@@ -111,18 +111,22 @@ export class Store {
       convo.messages.push(added);
       if (convo.messages.length === 1 && message.role === "user") {
         convo.title = cut(message.content, 60) || "New chat";
+        convo.autoTitle = true; // until it gets a proper name (see names.js) or the user gives one
       }
       convo.updatedAt = added.at;
     });
     return added;
   }
 
-  renameConversation(id, title) {
+  // keepAuto: a stand-in title, still to be replaced by a proper name.
+  renameConversation(id, title, { keepAuto = false } = {}) {
     const clean = cut(String(title || "").trim(), 80);
     if (!clean) return;
     this.update((s) => {
       const convo = s.conversations.find((c) => c.id === id);
-      if (convo) convo.title = clean;
+      if (!convo) return;
+      convo.title = clean;
+      if (!keepAuto) delete convo.autoTitle;
     });
   }
 

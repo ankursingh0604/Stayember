@@ -16,6 +16,7 @@ If you sign in with ChatGPT, your email address and plan details may be saved th
   - Gemini (Google may use messages on its free tier to improve its products)
   - Z.ai, Groq and OpenRouter, which passes messages on to the company running the model
   - Pollinations, only if you turn on the free online model
+- **Naming a new chat** sends the start of your first message and of its reply once more to the service that wrote the reply, never to another one.
 - **Files in a folder you work in from the terminal**: whatever the model opens or finds there, and the output of commands you allow, goes to the same services. Files that usually hold keys ask first. Stayember keeps the steps in its data folder so you can carry on later.
 - **The model on this computer** sends nothing out.
 - **Downloads** come from npm, GitHub and Ollama when a feature needs them. Those sites see your internet address, as with any download.
