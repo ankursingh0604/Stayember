@@ -537,8 +537,8 @@ option { background: #0d1426; }
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(92, 225, 230, 0.2); border-top-color: var(--cyan); animation: spin .8s linear infinite; flex: none; margin-top: 2px; }
 .grow { flex: 1; }
 .free-box { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.free-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(6, 10, 19, 0.45); }
-.free-row .g { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.free-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(6, 10, 19, 0.45); }
+.free-row .g { flex: 1 1 130px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .free-row .primary-btn { padding: 7px 14px; font-size: 13px; white-space: nowrap; }
 .ok { color: var(--green); }
 .bad { color: #ff9aa5; }

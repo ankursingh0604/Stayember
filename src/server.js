@@ -237,7 +237,12 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
       let exact = null;
       const flush = () => {
         const joined = joinContinuation(carry, fresh);
-        if (joined.length > shown.length) emit({ type: "delta", text: joined.slice(shown.length) });
+        if (!joined.startsWith(shown)) {
+          // The next model wrote another word where the last one was cut off.
+          let same = 0;
+          while (joined[same] === shown[same]) same++;
+          emit({ type: "replace", text: joined, tail: joined.slice(joined.lastIndexOf(" ", same) + 1) });
+        } else if (joined.length > shown.length) emit({ type: "delta", text: joined.slice(shown.length) });
         shown = joined;
         flushed = true;
       };

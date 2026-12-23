@@ -64,19 +64,30 @@ export function mergeExact(exact, { model, effort }) {
 
 // When a model stops mid-reply, the next model gets the text so far and this request.
 export const CONTINUE_PROMPT =
-  "Your previous reply (above) was cut off before it was finished. Carry on from exactly where it stops. Start by writing its last five words again, letter for letter, so that the two parts can be joined. If it stops in the middle of a word, write that word in full. Then go straight on with the next words. Repeat nothing else, add no introduction and don't mention this message.";
+  "Your previous reply (above) was cut off before it was finished. Carry on from exactly where it stops, starting with the very next word. Repeat nothing that is already there, add no introduction and don't mention this message.";
 
 // A message from a service, to put inside a longer line of Stayember's own.
 export const bare = (message) => String(message || "").trim().replace(/[.\s]+$/, "");
 
+// A reply can stop inside a word, and models don't reliably finish half a word. So the last
+// word is left out of what the next model gets, and that model writes it in full.
+function withoutLastWord(text) {
+  const cut = text.match(/\S+$/)?.[0] || "";
+  // Languages written without spaces have no such word, and very long ones are links or data.
+  const whole = cut.length === text.length || cut.length > 40 || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(cut);
+  return whole ? text : text.slice(0, text.length - cut.length);
+}
+
 // Joins a cut-off reply and its continuation, dropping any text the continuation repeated.
-export function joinContinuation(before, after) {
-  if (!before) return after;
+// The end of the cut-off part can change: its last word is the next model's.
+export function joinContinuation(cutOff, after) {
+  if (!cutOff || !after.trim()) return cutOff || after;
+  const before = withoutLastWord(cutOff);
   // Compared with every gap as one space, as models repeat words with other line breaks.
-  const end = before.slice(-600).replace(/\s+/g, " ");
+  const end = before.slice(-600).replace(/\s+/g, " ").trimEnd();
   let start = "";
   const at = []; // where each character of start ends in after
-  for (let i = after.search(/\S/); i >= 0 && i < after.length && start.length < 300; i++) {
+  for (let i = after.search(/\S/); i < after.length && start.length < 300; i++) {
     const gap = /\s/.test(after[i]);
     if (gap && start.endsWith(" ")) at[at.length - 1] = i + 1;
     else {
@@ -84,18 +95,29 @@ export function joinContinuation(before, after) {
       at.push(i + 1);
     }
   }
-  for (let n = Math.min(end.length, start.length); n >= 5; n--) {
-    // Only repeats that start at a word, so "cat" + "catalog" isn't mistaken for one.
+  let rest = after;
+  for (let n = Math.min(end.length, start.length); n >= 1; n--) {
+    // Only repeats that start at a word, and short ones only when they are whole words, so
+    // "cat" + "catalog" isn't mistaken for one.
     const startsWord = end.length === n || end[end.length - n - 1] === " ";
-    if (startsWord && end.endsWith(start.slice(0, n))) return before + after.slice(at[n - 1]);
+    const endsWord = n > 1 ? !/[\p{L}\p{N}]/u.test(start[n] || " ") : start[n] === " ";
+    if (startsWord && (n >= 5 || endsWord) && end.endsWith(start.slice(0, n))) {
+      rest = after.slice(at[n - 1]);
+      break;
+    }
   }
-  const needsSpace = /\S$/.test(before) && /^[A-Za-z0-9]/.test(after);
-  return before + (needsSpace ? " " : "") + after;
+  if (/\s$/.test(before)) {
+    const text = rest.replace(/^[ \t]+/, "");
+    if (/^[.,;:!?)\]]+(\s|$)/.test(text)) return before.trimEnd() + text;
+    return /^\n/.test(text) ? before.trimEnd() + text : before + text;
+  }
+  const needsSpace = rest === after && /^[A-Za-z0-9]/.test(rest);
+  return before + (needsSpace ? " " : "") + rest;
 }
 
 // Builds the follow-up request that asks the next model to continue a cut-off reply.
 export function continuationMessages(messages, partialText) {
-  return [...messages, { role: "assistant", content: partialText }, { role: "user", content: CONTINUE_PROMPT }];
+  return [...messages, { role: "assistant", content: withoutLastWord(partialText).trimEnd() }, { role: "user", content: CONTINUE_PROMPT }];
 }
 
 export class Engine {

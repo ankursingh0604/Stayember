@@ -707,8 +707,8 @@ async function send(text, sentFiles = [], retry = false) {
           if (ev.role !== "main" && p && !prevAssistant?.querySelector(".tag.backup") && live?.nodes.length === 1)
             above(handoff(`${state.accounts[p.provider]?.name || "Main model"} ${OUT_TEXT[ev.because] || "isn't available"}, continuing on ${ev.label}`));
           refreshChain();
-        } else if (ev.type === "delta") {
-          reply += ev.text;
+        } else if (ev.type === "delta" || ev.type === "replace") {
+          reply = ev.type === "delta" ? reply + ev.text : ev.text;
           paint();
         } else if (ev.type === "handoff") {
           // The model ran out mid-reply: keep the text, the next model finishes it.

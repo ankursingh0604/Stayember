@@ -81,8 +81,8 @@ test("when every model is out, the task waits and resumes by itself later", asyn
 
 test("a step cut off mid-reply is finished by the next model from where it stopped", async () => {
   const { runner, fake } = setup({
-    openai: [{ text: PLAN }, { text: "The first half of step one,", error: "limit" }],
-    openrouter: [{ text: "and the second half." }, { text: "s2 free" }, { text: "final" }],
+    openai: [{ text: PLAN }, { text: "The first half of step on", error: "limit" }],
+    openrouter: [{ text: "one, and the second half." }, { text: "s2 free" }, { text: "final" }],
   });
   const t = runner.create("Job");
   await runner.kick();
@@ -92,7 +92,7 @@ test("a step cut off mid-reply is finished by the next model from where it stopp
   // The backup saw the cut-off text and was asked to continue it.
   const handoff = fake.calls.find((c) => c.provider === "openrouter");
   assert.equal(handoff.messages.at(-2).role, "assistant");
-  assert.equal(handoff.messages.at(-2).content, "The first half of step one,");
+  assert.equal(handoff.messages.at(-2).content, "The first half of step");
   assert.match(handoff.messages.at(-1).content, /Carry on from exactly where it stops/);
   assert.equal(cur.carry, undefined);
 });

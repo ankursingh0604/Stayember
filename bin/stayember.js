@@ -156,6 +156,7 @@ async function sendChat(text, conversationId, { signal, files } = {}) {
       } else if (ev.type === "reading") note(c.dim(`  ${ev.label} is reading ${ev.file} (${ev.from}% to ${ev.to}%)`));
       else if (ev.type === "exact") exact = ev.exact;
       else if (ev.type === "delta") write(ev.text);
+      else if (ev.type === "replace") write(`${atLineStart ? "" : " "}${ev.tail}`); // printed text can't be taken back
       else if (ev.type === "handoff") note(c.yellow(`⚡ ${ev.from} ${ev.limit ? "ran out of usage" : "stopped"} mid-reply. Handing over…`));
       else if (ev.type === "reset") note(c.yellow("⚡ That model stopped before writing anything. Trying the next one…"));
       else if (ev.type === "done") {

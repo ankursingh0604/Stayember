@@ -104,14 +104,14 @@ test("Try again answers the same message without repeating it, even while every 
 });
 
 test("a reply that failed half-way is kept, and Try again finishes it", async (t) => {
-  const s = await slowServer([{ words: ["The first ", "half"], fail: true }, { words: ["and the rest."] }]);
+  const s = await slowServer([{ words: ["The first ", "ha"], fail: true }, { words: ["half and the rest."] }]);
   t.after(() => s.app.close());
   let ev = await s.events(await s.post({ text: "hi" }));
   assert.equal(ev.at(-1).type, "error");
-  assert.equal(ev.at(-1).kept.content, "The first half");
+  assert.equal(ev.at(-1).kept.content, "The first ha");
   assert.equal(s.msgs()[1].failed, true);
   ev = await s.events(await s.post({ conversationId: ev[0].conversationId, retry: true }));
-  assert.equal(ev[0].carry, "The first half");
+  assert.equal(ev[0].carry, "The first ha");
   assert.equal(ev.at(-1).message.content, "The first half and the rest.");
   assert.equal(s.msgs().length, 2);
   assert.ok(!s.msgs()[1].stopped);

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.js";
 import { ProviderError } from "../src/errors.js";
-import { joinContinuation } from "../src/engine.js";
+import { continuationMessages, joinContinuation } from "../src/engine.js";
 import { readSSE } from "../src/sse.js";
 import { streamChatCompletions } from "../src/providers/chatcompletions.js";
 import { connectedStore, streamingModel as model, freeList as free, sleep } from "./helpers.js";
@@ -54,7 +54,7 @@ test("task: limit runs out between steps and mid-reply; backups carry on at once
     [
       "Part 1 written by ChatGPT with several words of detail here.",
       "Part 2 written by GLM with several words of detail here.",
-      "Part 3 written by Gemma finished the cut-off part.",
+      "Part 3 written Gemma finished the cut-off part.",
       "Part 4 written by Gemma with several words of detail here.",
     ],
   );
@@ -64,7 +64,7 @@ test("task: limit runs out between steps and mid-reply; backups carry on at once
   assert.match(seen.find((c) => c.name === "GLM" && /Now do step 2/.test(c.last)).last, /Part 1 written by ChatGPT/);
   // Gemma was handed GLM's half-written part 3 and asked to finish it.
   const handoff = seen.find((c) => c.name === "Gemma" && /Carry on from exactly/.test(c.last));
-  assert.equal(handoff.prev.content, "Part 3 written by"); // GLM ran out after 4 words
+  assert.equal(handoff.prev.content, "Part 3 written"); // GLM ran out after 4 words, and the last one is written again
   // "Instantly": the whole job, both switches included, took well under a second of
   // Stayember's own time (the fake models stream for about 5 ms a word).
   assert.ok(ms < 2000, `took ${ms} ms`);
@@ -90,9 +90,9 @@ test("chat: a reply cut off mid-way is finished by the next model, text kept on 
   const ev = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
   assert.ok(ev.some((e) => e.type === "handoff" && e.from === "ChatGPT · gpt-x"));
   assert.ok(!ev.some((e) => e.type === "reset"), "the text already shown is not thrown away");
-  const shown = ev.filter((e) => e.type === "delta").map((e) => e.text).join("");
+  const shown = ev.reduce((text, e) => (e.type === "delta" ? text + e.text : e.type === "replace" ? e.text : text), "");
   const msg = ev.at(-1).message;
-  assert.equal(msg.content, "Chat reply from ChatGPT that GLM finished the cut-off part.");
+  assert.equal(msg.content, "Chat reply from ChatGPT GLM finished the cut-off part."); // the word it was cut at is the next model's
   assert.equal(shown, msg.content);
   assert.equal(msg.continuedFrom, "ChatGPT · gpt-x");
 });
@@ -134,7 +134,22 @@ test("a reply cut off inside a word is joined without a gap or a repeat", () => 
   assert.equal(joinContinuation("the lamp. These heavy len", "lamp. These heavy lenses turn"), "the lamp. These heavy lenses turn");
   assert.equal(joinContinuation("the lamp turns.\n\nThese heavy", "lamp turns. These heavy lenses"), "the lamp turns.\n\nThese heavy lenses");
   assert.equal(joinContinuation("one two three four ", "two three four five"), "one two three four five");
-  assert.equal(joinContinuation("ends here.", "of it ends here.\n\nNext part"), "ends here. of it ends here.\n\nNext part"); // not a repeat of the end
+  // The next model is given the text without its last word, which it then writes in full.
+  const given = (text) => continuationMessages([], text)[0].content;
+  assert.equal(given("every ten se"), "every ten");
+  assert.equal(joinContinuation("every ten se", " seconds, day"), "every ten seconds, day");
+  assert.equal(joinContinuation("a fairly small l", "lamp"), "a fairly small lamp");
+  assert.equal(joinContinuation("a fairly small l", "bulb"), "a fairly small bulb");
+  assert.equal(joinContinuation("the beam sweeps past", "past a mariner"), "the beam sweeps past a mariner");
+  assert.equal(joinContinuation("it sweeps past the", "past a mariner"), "it sweeps past a mariner");
+  assert.equal(joinContinuation("a list\n- One\n- Tw", "- Two"), "a list\n- One\n- Two");
+  assert.equal(joinContinuation("the sea and", ", at night, the shore"), "the sea, at night, the shore");
+  assert.equal(joinContinuation("open the file", ".env now"), "open the .env now");
+  assert.equal(joinContinuation("it ends here.", "here.\n\nNext"), "it ends here.\n\nNext");
+  assert.equal(joinContinuation("it ends here. Bu", "\n\nNext"), "it ends here.\n\nNext");
+  assert.equal(joinContinuation("it was cut he", ""), "it was cut he");
+  assert.equal(given("灯台は船に"), "灯台は船に");
+  assert.equal(joinContinuation("灯台は船に", "光を送る"), "灯台は船に光を送る");
   assert.equal(joinContinuation("and it ends here.", "it ends here.\n\nNext part"), "and it ends here.\n\nNext part");
   assert.equal(joinContinuation("cat", "catalog"), "cat catalog");
 });
@@ -156,6 +171,18 @@ test("chat: when every model's connection drops, the reply is still finished, an
   assert.equal(last.message.label, "ChatGPT · gpt-x");
   assert.ok(!s.store.state.cooldowns.openai, "it answered, so it no longer rests");
   assert.ok(!s.store.state.activity.some((a) => /\.\)|\.\./.test(a.text)));
+});
+
+test("chat: the word a model was cut off in is corrected on the page when the next one picks another", async (t) => {
+  const providers = {
+    openai: { ...scripted([["A fairly small l", dropped()]]), freshAccount: async (a) => a },
+    openrouter: { ...free(), ...scripted([["bulb is enough."]]) },
+  };
+  const s = await start(providers);
+  t.after(() => s.app.close());
+  const ev = await events(await s.post("/api/chat", { text: "hi" }));
+  assert.deepEqual(ev.find((e) => e.type === "replace"), { type: "replace", text: "A fairly small bulb is enough.", tail: "bulb is enough." });
+  assert.equal(ev.at(-1).message.content, "A fairly small bulb is enough.");
 });
 
 test("chat: a model that keeps dropping gets two more goes, then the reply stops with the right words", async (t) => {

@@ -51,7 +51,7 @@ test("stayember ask: streams a reply and shows when a backup finishes a cut-off 
   assert.match(r.stdout, /↪ Gemma 4 \(free\) continues the same reply:/);
   assert.match(r.stdout, /Gemma finished the cut-off part\./);
   const convo = s.store.state.conversations[0];
-  assert.equal(convo.messages[1].content, "Chat reply from Gemma finished the cut-off part.");
+  assert.equal(convo.messages[1].content, "Chat reply Gemma finished the cut-off part.");
   assert.equal(convo.messages[1].continuedFrom, "GLM 5.3 (free)");
 });
 
