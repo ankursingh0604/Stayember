@@ -120,6 +120,16 @@ test("backups only accept connected accounts and free OpenRouter models, max 2",
   assert.deepEqual((await r.json()).backups.map((b) => b.model), ["a:free", "b:free"]);
 });
 
+test("Claude's default model and the free online model can be backups, and none is listed twice", async (t) => {
+  const s = await start({});
+  t.after(() => s.app.close());
+  s.app.engine.store.update((st) => Object.assign(st.accounts, { "claude-code": { version: "2.1.357" }, online: { model: "openai", name: "GPT-6 Luna" } }));
+  const claude = { provider: "claude-code", model: "", name: "Default model" };
+  const r = await s.post("/api/backups", { backups: [claude, claude, { provider: "online", model: "openai" }] });
+  assert.deepEqual((await r.json()).backups, [claude, { provider: "online", model: "openai", name: "GPT-6 Luna" }]);
+  assert.deepEqual((await s.app.engine.chain()).filter((x) => x.role === "backup").map((x) => x.provider), ["claude-code", "online"]);
+});
+
 test("requests from other sites are blocked", async (t) => {
   const s = await start({});
   t.after(() => s.app.close());

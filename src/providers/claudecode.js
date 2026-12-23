@@ -309,6 +309,17 @@ async function* once(account, { model, messages, work, resume }, { signal, cwd, 
     child.on("close", (code) => ((over = true), resolve({ code })));
   });
 
+  // When a reply is cut off halfway, Claude Code writes it again from the start, in other words
+  // and not always in pieces. In a chat the reply is carried on from where it stopped, like any
+  // other model's. In the user's folder Claude Code goes on, as it knows what it was doing, and
+  // the new text is held until it is complete.
+  const cutOff = () => new ProviderError("transient", "Claude's reply was cut off.", { provider: "claude-code" });
+  const GIVE_UP_AFTER = 4; // tries to reach Claude, about 4 seconds; Claude Code itself goes on for minutes
+  let written = ""; // text passed on from the message being written
+  let whole = true;
+  let cut = false;
+  let cutTimer;
+
   const known = new Set(); // tool calls passed on, so their results are too
   let buf = "";
   let finished = false;
@@ -329,8 +340,22 @@ async function* once(account, { model, messages, work, resume }, { signal, cwd, 
         if (ev.type === "stream_event" && !ev.parent_tool_use_id) {
           const e = ev.event;
           // The exact model, as the API names it in each reply (not the "opus" alias we asked for).
-          if (e?.type === "message_start" && e.message?.model) yield { type: "meta", model: e.message.model };
-          if (e?.type === "content_block_delta" && e.delta?.type === "text_delta") yield { type: "text", text: e.delta.text };
+          if (e?.type === "message_start") {
+            if (cut && !work) throw cutOff();
+            whole = false;
+            if (!cut) written = "";
+            if (e.message?.model) yield { type: "meta", model: e.message.model };
+          }
+          if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && !cut) {
+            written += e.delta.text;
+            yield { type: "text", text: e.delta.text };
+          }
+          if (e?.type === "message_delta" && e.delta?.stop_reason) whole = true;
+          if (e?.type === "message_stop" && !whole && written.trim()) {
+            cut = true;
+            // The reason, such as a used-up plan, comes right after. Don't wait for a new try.
+            if (!work) cutTimer = setTimeout(kill, 3000);
+          }
         } else if (ev.type === "system" && ev.subtype === "init") {
           seenVersion = ev.claude_code_version || seenVersion;
           if (work && ev.session_id) yield { type: "meta", session: ev.session_id };
@@ -342,6 +367,8 @@ async function* once(account, { model, messages, work, resume }, { signal, cwd, 
           throw limitError(ev.rate_limit_info.resetsAt);
         } else if (ev.type === "system" && ev.subtype === "api_retry" && (ev.usage_limit || ev.error === "rate_limit" || ev.error === "billing_error")) {
           throw limitError(ev.usage_limit?.resets_at);
+        } else if (ev.type === "system" && ev.subtype === "api_retry" && ((cut && !work) || ev.attempt >= GIVE_UP_AFTER)) {
+          throw written.trim() ? cutOff() : new ProviderError("transient", "Claude isn't answering right now.", { provider: "claude-code", status: 503 });
         } else if (ev.type === "assistant" && ev.error && !ev.parent_tool_use_id) {
           const kind = ERROR_KINDS[ev.error] || "other";
           if (kind === "limit") throw limitError();
@@ -350,11 +377,18 @@ async function* once(account, { model, messages, work, resume }, { signal, cwd, 
             provider: "claude-code",
             code: ev.error,
           });
+        } else if (cut && !work && ev.type === "assistant" && !ev.parent_tool_use_id) {
+          throw cutOff();
         } else if (work && !ev.parent_tool_use_id && ev.type === "assistant") {
           const blocks = ev.message?.content || [];
+          const said = blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
+          if (cut && said) {
+            yield { type: "text", text: said.startsWith(written) ? said.slice(written.length) : `\n\n${said}` };
+            cut = false;
+          }
           const calls = blocks.filter((b) => b.type === "tool_use").map((b) => [b.id, fromClaudeTool(b.name, b.input)]).filter(([, t]) => t);
           for (const [id] of calls) known.add(id);
-          const m = { role: "assistant", content: blocks.filter((b) => b.type === "text").map((b) => b.text).join("") };
+          const m = { role: "assistant", content: said };
           if (calls.length) m.tool_calls = calls.map(([id, t]) => ({ id, type: "function", function: { name: t.name, arguments: JSON.stringify(t.args) } }));
           if (m.content || calls.length) yield { type: "history", message: m };
         } else if (work && !ev.parent_tool_use_id && ev.type === "user" && Array.isArray(ev.message?.content)) {
@@ -370,9 +404,11 @@ async function* once(account, { model, messages, work, resume }, { signal, cwd, 
       }
     }
   } finally {
+    clearTimeout(cutTimer);
     signal?.removeEventListener("abort", kill);
     kill();
   }
+  if (cut && !work) throw cutOff();
   const { code, error } = await exited;
   if (error) {
     throw new ProviderError("auth", "Couldn't start Claude Code. Is it installed?", { provider: "claude-code" });

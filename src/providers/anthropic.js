@@ -1,7 +1,7 @@
 // Claude through the user's own Anthropic API key (Claude.ai logins can't be used by
 // other apps). Uses the official Anthropic SDK.
 import Anthropic from "@anthropic-ai/sdk";
-import { ProviderError } from "../errors.js";
+import { ProviderError, isOffline, kindFromCode } from "../errors.js";
 import { LEVELS, SWITCH } from "../effort.js";
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
@@ -17,16 +17,20 @@ const SERVER_FALLBACK_MODELS = new Set([
 const clients = new Map();
 function clientFor(key, makeClient) {
   if (makeClient) return makeClient(key);
-  if (!clients.has(key)) clients.set(key, new Anthropic({ apiKey: key }));
+  if (!clients.has(key)) clients.set(key, new Anthropic({ apiKey: key, maxRetries: 0 })); // the engine decides: the next model takes over at once
   return clients.get(key);
 }
 
 export function toProviderError(error) {
-  const opts = { provider: "anthropic", status: error?.status };
-  if (error instanceof Anthropic.RateLimitError) {
-    return new ProviderError("limit", "Your Anthropic API rate limit was reached.", opts);
+  // An error in the middle of a reply has a type but no status.
+  const opts = { provider: "anthropic", status: error?.status, code: error?.type || undefined };
+  if (error instanceof Anthropic.RateLimitError || error?.type === "rate_limit_error") {
+    const err = new ProviderError("limit", "Your Anthropic API rate limit was reached.", opts);
+    const wait = Number(error.status && error.headers?.get?.("retry-after"));
+    if (wait > 0 && wait < 86_400) err.resetsAt = Date.now() + wait * 1000;
+    return err;
   }
-  if (error instanceof Anthropic.PaymentRequiredError) {
+  if (error instanceof Anthropic.PaymentRequiredError || error?.type === "billing_error") {
     return new ProviderError("limit", "Your Anthropic account is out of credit.", opts);
   }
   if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
@@ -38,14 +42,19 @@ export function toProviderError(error) {
     if (/credit balance/i.test(error.message)) {
       return new ProviderError("limit", "Your Anthropic credit balance is used up.", opts);
     }
+    // A spending limit the user set in the Claude Console is a 400 as well.
+    if (/usage limits/i.test(error.message)) {
+      return new ProviderError("limit", "The spending limit set for your Anthropic API key is reached.", opts);
+    }
     return new ProviderError("rejected", error.message, opts);
   }
-  if (error instanceof Anthropic.InternalServerError || error instanceof Anthropic.APIConnectionError) {
+  if (error instanceof Anthropic.InternalServerError || error instanceof Anthropic.APIConnectionError || kindFromCode(error?.type) === "transient") {
     return new ProviderError("transient", "Claude is unavailable right now. Try again shortly.", opts);
   }
   if (error instanceof Anthropic.APIError) {
-    return new ProviderError(error.status >= 500 ? "transient" : "other", error.message, opts);
+    return new ProviderError(error.status >= 500 ? "transient" : "other", error.apiMessage || error.message, opts);
   }
+  if (isOffline(error) || error instanceof Anthropic.AnthropicError) return new ProviderError("transient", "Claude's reply was cut off.", opts);
   return error instanceof ProviderError ? error : new ProviderError("other", String(error?.message || error), opts);
 }
 

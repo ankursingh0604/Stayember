@@ -34,6 +34,19 @@ export const plainMessage = (e) => (isOffline(e) ? "Couldn't reach the service. 
 // pass within a minute. Groq uses 498 when it is full.
 export const isBusy = (status, code) => status === 498 || ["1302", "1305"].includes(String(code));
 
+// Codes services use inside a reply that has already started, where there is no HTTP status.
+// Z.ai's 13xx codes are its plan and usage limits (https://docs.z.ai/api-reference/api-code).
+const LIMIT_CODE = /^(rate_limit_exceeded|rate_limit_error|usage_limit\w*|insufficient_quota|billing_error|billing_hard_limit_reached|quota_exceeded|resource_exhausted|1113|13(08|09|10|1[1-9]|2[01]))$/i;
+const BUSY_CODE = /^(server_error|internal_error|internal_server_error|api_error|overloaded_error|overloaded|timeout_error|service_unavailable|unavailable|internal|network_error)$/i;
+
+export function kindFromCode(code, status) {
+  const http = [status, Number(code)].find((n) => n >= 400 && n < 600);
+  if (isBusy(http, code)) return "transient";
+  if (LIMIT_CODE.test(code || "")) return "limit";
+  if (BUSY_CODE.test(code || "")) return "transient";
+  return http ? kindFromStatus(http) : "other";
+}
+
 // Gemini answers a wrong or revoked key with 400 instead of 401.
 const GEMINI_KEY = /valid api key|invalid auth key|api[ _]key (not valid|not found|expired|invalid)/i;
 
@@ -70,20 +83,35 @@ export async function errorFromResponse(res, provider) {
     status: res.status,
     code,
   });
+  return aboutLimit(err, res.headers?.get?.("retry-after"));
+}
+
+// An error a service sends inside a reply that has already started.
+export function errorInReply({ code, status_code, message, type } = {}, provider) {
+  let kind = kindFromCode(code, status_code);
+  if (kind === "other") kind = kindFromCode(type);
+  const status = [status_code, Number(code)].find((n) => n >= 400 && n < 600);
+  return aboutLimit(new ProviderError(kind, message || `${NAMES[provider] || "The service"} stopped before the reply was finished.`, { provider, status, code }));
+}
+
+// Says a used-up limit in plain words, and notes when it is over if the service told us.
+function aboutLimit(err, retryAfter) {
+  const { message, provider } = err;
+  // A Retry-After header gives seconds. Gemini and Groq also put the time in the message:
+  // "Please retry in 34.07s." and "Please try again in 10m48.5s."
+  const said = err.kind === "limit" && /(?:retry|try again) in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?/i.exec(message);
+  const wait = Number(retryAfter) > 0 ? Number(retryAfter) : said ? Number(said[1] || 0) * 3600 + Number(said[2] || 0) * 60 + Number(said[3] || 0) : 0;
   // Google's own text is a page of quota names. "limit: 0" means the key's plan has none of
   // this model at all, which is what Neon and Carbon answer without billing. Waiting won't help.
-  if (provider === "gemini" && res.status === 429 && /quota/i.test(message)) {
+  if (provider === "gemini" && err.kind === "limit" && /quota/i.test(message)) {
     if (/\blimit: 0\b/.test(message)) {
       err.message = "This Gemini model needs a key with billing turned on in Google AI Studio. Gemini 4 Hydrogen and the Flash models are free.";
       return err;
     }
     err.message = "Gemini's usage limit for this model is reached for now.";
   }
-  // A Retry-After header (seconds) tells us exactly when to try this model again.
-  const retry = Number(res.headers?.get?.("retry-after"));
-  // Gemini puts the same thing in the message instead: "Please retry in 34.07s."
-  const inText = res.status === 429 ? Number(/retry in ([\d.]+)s\b/i.exec(message)?.[1]) : 0;
-  const wait = retry > 0 ? retry : inText;
+  // Groq's text names the account's internal number and token counts.
+  if (provider === "groq" && err.kind === "limit") err.message = "Groq's usage limit for this model is reached for now.";
   if (wait > 0 && wait < 86_400) err.resetsAt = Date.now() + wait * 1000;
   return err;
 }

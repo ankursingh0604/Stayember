@@ -334,3 +334,54 @@ test("Gemini's model list holds only chat models, with the billed ones last and 
     { id: "gemini-4-neon", name: "gemini-4-neon", billed: true },
   ]);
 });
+
+// Each service's own way of saying "out of usage" or "broken" once a reply has started.
+test("errors inside a started reply get the right kind and plain words", async () => {
+  const cases = [
+    ["gemini", { code: 429, message: "You exceeded your current quota. Please retry in 34.07s.", status: "RESOURCE_EXHAUSTED" }, "limit", /^Gemini's usage limit/, 34],
+    ["zai", { code: "1308", message: "Usage limit reached for 5 hour" }, "limit", /^Usage limit reached/],
+    ["zai", { code: "1113", message: "Insufficient balance" }, "limit", /^Insufficient/],
+    ["zai", { code: "1302", message: "Too many requests" }, "transient", /^Too many/],
+    ["groq", { type: "tokens", code: "rate_limit_exceeded", status_code: 429, message: "Rate limit reached in organization `org_1`. Please try again in 10m48.5s." }, "limit", /^Groq's usage limit for this model is reached for now\.$/, 648.5],
+    ["groq", { type: "internal_server_error", message: "Internal Server Error" }, "transient", /Internal/],
+    ["openrouter", { code: 429, message: "Rate limit exceeded", metadata: { error_type: "rate_limit_exceeded" } }, "limit", /Rate limit/],
+    ["openrouter", { code: 502, message: "Provider disconnected" }, "transient", /Provider/],
+    ["online", { code: 402, message: "Free usage limit reached" }, "limit", /Free usage/],
+    ["openrouter", { code: 400, message: "Bad field" }, "rejected", /Bad field/],
+    ["online", { message: "" }, "other", /stopped before the reply was finished/],
+  ];
+  for (const [provider, error, kind, words, wait] of cases) {
+    const fetchImpl = async () => sse([{ choices: [{ delta: { content: "Half" } }] }, { error }]);
+    await assert.rejects(collect(streamChatCompletions({ url: "u", provider, model: "m", messages: [] }, { fetchImpl })), (e) => {
+      assert.equal(e.kind, kind, `${provider} ${error.code || error.type}`);
+      assert.match(e.message, words);
+      if (wait) assert.ok(Math.abs(e.resetsAt - Date.now() - wait * 1000) < 2000, `${provider} waits ${wait} s`);
+      return true;
+    });
+  }
+  for (const [code, kind] of [["subscription_sharing_usage_limit_exceeded", "limit"], ["rate_limit_exceeded", "limit"], ["server_error", "transient"]]) {
+    const fetchImpl = async () => sse([{ type: "response.output_text.delta", delta: "Half" }, { type: "response.failed", response: { error: { code, message: "x" } } }]);
+    await assert.rejects(collect(openai.stream({ access_token: "t" }, { model: "m", messages: [] }, { fetchImpl })), (e) => e.kind === kind);
+  }
+});
+
+test("Claude API: limits in the middle of a reply, a spending limit, and no waiting before the next model", async () => {
+  const kind = (e) => anthropic.toProviderError(e).kind;
+  const mid = (type, message = "x") => new Anthropic.APIError(undefined, { type: "error", error: { type, message } }, undefined, new Headers(), type);
+  assert.equal(kind(mid("rate_limit_error")), "limit");
+  assert.equal(kind(mid("overloaded_error")), "transient");
+  assert.equal(kind(mid("api_error")), "transient");
+  assert.doesNotMatch(anthropic.toProviderError(mid("something_new", "Plain words")).message, /[({]/);
+  assert.equal(kind(new Anthropic.BadRequestError(400, { error: { type: "invalid_request_error", message: "You have reached your specified API usage limits." } }, undefined, new Headers())), "limit");
+  const limited = anthropic.toProviderError(new Anthropic.RateLimitError(429, {}, "rate", new Headers({ "retry-after": "40" })));
+  assert.ok(Math.abs(limited.resetsAt - Date.now() - 40_000) < 2000);
+  const was = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => (calls++, Response.json({ type: "error", error: { type: "rate_limit_error", message: "x" } }, { status: 429, headers: { "retry-after": "30" } }));
+  try {
+    await assert.rejects(collect(anthropic.stream({ key: "takeover-test" }, { model: "claude-haiku-5-5", messages: [{ role: "user", content: "hi" }] })), (e) => e.kind === "limit");
+  } finally {
+    globalThis.fetch = was;
+  }
+  assert.equal(calls, 1, "a second try would keep the user waiting for up to a minute");
+});

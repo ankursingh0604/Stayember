@@ -239,3 +239,47 @@ test("engine: a limit after the model is named but before any text still fails o
   assert.deepEqual(store.state.lastUsed.exact, second.exact);
   assert.equal(effort, "low");
 });
+
+// What Claude Code 2.1.357 prints when a reply breaks off: the message ends without a reason,
+// and then the whole reply is written again, in new words.
+const inside = (event) => ({ type: "stream_event", parent_tool_use_id: null, event });
+const begin = inside({ type: "message_start", message: { model: "claude-x" } });
+const broken = [begin, delta("One two"), inside({ type: "message_stop" })];
+const again = (attempt) => ({ type: "system", subtype: "api_retry", attempt, max_retries: 300, error: "unknown" });
+const texts = (out) => out.filter((e) => e.type === "text").map((e) => e.text).join("");
+
+test("chat: a reply Claude Code starts again isn't shown twice, the next try carries it on", async () => {
+  const said = { type: "assistant", message: { content: [{ type: "text", text: "One, two, three" }] } };
+  const result = { type: "result", subtype: "success", is_error: false };
+  for (const rest of [[again(1), begin, delta("One, two, three"), result], [said, result], [begin, delta("One"), result], []]) {
+    let text = "";
+    await assert.rejects(
+      async () => {
+        for await (const ev of cc.stream({}, { messages: msgs }, { spawnImpl: fakeSpawn([...broken, ...rest]) })) if (ev.type === "text") text += ev.text;
+      },
+      (e) => e.kind === "transient" && /cut off/.test(e.message),
+    );
+    assert.equal(text, "One two");
+  }
+  // A used-up plan is still told apart.
+  const limit = { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1_900_000_000 } };
+  await assert.rejects(collect(cc.stream({}, { messages: msgs }, { spawnImpl: fakeSpawn([...broken, limit]) })), (e) => e.kind === "limit" && e.resetsAt === 1_900_000_000_000);
+});
+
+test("folder work: Claude Code goes on after a break, and its text is shown once", async () => {
+  const run = (full) => {
+    const dir = tmpDir();
+    const lines = [...broken, again(1), begin, delta(full), { type: "assistant", message: { content: [{ type: "text", text: full }] } }, inside({ type: "message_delta", delta: { stop_reason: "end_turn" } }), { type: "result", subtype: "success", is_error: false }];
+    return collect(cc.stream({ workdir: dir, version: "2.1.357" }, { messages: msgs, work: { cwd: dir, unseen: msgs, hook: { url: "http://x", secret: "s" } } }, { spawnImpl: fakeSpawn(lines) }));
+  };
+  assert.equal(texts(await run("One two three")), "One two three");
+  assert.equal(texts(await run("Un, deux")), "One two\n\nUn, deux");
+});
+
+test("when Claude can't be reached, the next model gets the request after a few tries", async () => {
+  const rec = {};
+  await assert.rejects(collect(cc.stream({}, { messages: msgs }, { spawnImpl: fakeSpawn([again(1), again(2), again(3), again(4), again(5)], rec) })), (e) => e.kind === "transient" && e.status === 503);
+  assert.ok(rec.killed);
+  const out = await collect(cc.stream({}, { messages: msgs }, { spawnImpl: fakeSpawn([again(1), begin, delta("Hi"), { type: "result", subtype: "success", is_error: false }]) }));
+  assert.equal(texts(out), "Hi");
+});

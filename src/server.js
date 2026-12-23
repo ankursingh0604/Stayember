@@ -710,8 +710,8 @@ export function createApp({ store = new Store(), providers = defaultProviders, c
 
       if (req.method === "POST" && p === "/api/backups") {
         const list = (Array.isArray(body.backups) ? body.backups : [])
-          .filter((b) => b && store.state.accounts[b.provider] && typeof b.model === "string" && b.model)
-          .filter((b) => b.provider !== "openrouter" || b.model.endsWith(":free"))
+          .map(usable)
+          .filter((b, i, all) => b && all.findIndex((x) => x?.provider === b.provider && x.model === b.model) === i)
           .slice(0, store.state.settings.backupCount)
           .map((b) => ({ provider: b.provider, model: b.model, name: b.name || b.model }));
         store.update((s) => (s.backups = list));

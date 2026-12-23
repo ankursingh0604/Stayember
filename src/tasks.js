@@ -201,6 +201,8 @@ export class TaskRunner {
   // If a model stops mid-reply, the text it wrote is kept (also across waits and
   // restarts) and the next model is asked to continue it, so no work is lost.
   async attempt(id, what, messages, signal, onDone) {
+    let refused = 0; // times a reply was cut off without that model going to rest
+    let parts = 1; // some models, the free online one above all, write only so much at once
     for (;;) {
       const t = this.get(id);
       if (!t || t.status !== "running") return null;
@@ -213,14 +215,21 @@ export class TaskRunner {
           // Everyone who wrote a part before, in order.
           const before = carry.writers.at(-1) === r.label ? carry.writers.slice(0, -1) : carry.writers;
           if (before.length) r.continuedFrom = before.join(" → ");
-          this.note(id, `${what}: continued on ${r.label} from where ${carry.label} stopped.`, r.label, r.target);
+          if (carry.label !== r.label) this.note(id, `${what}: continued on ${r.label} from where ${carry.label} stopped.`, r.label, r.target);
+        }
+        if (r.finish_reason === "length" && r.content.trim() && parts++ < 6) {
+          const writers = [...(r.continuedFrom?.split(" → ") || []), r.label];
+          this.edit(id, (t) => (t.carry = { what, text: r.content, label: r.label, writers }));
+          this.note(id, `${what}: longer than ${r.label} writes at once, so the rest follows in another part.`, r.label, r.target);
+          continue;
         }
         this.edit(id, (t) => delete t.carry);
         onDone(r);
         return r;
       } catch (err) {
         if (signal.aborted) return null;
-        if (err.partial && err.partialContent) {
+        if (err.partial && !["limit", "auth", "transient"].includes(err.kind)) refused++;
+        if (err.partial && refused < 3 && err.partialContent) {
           const text = (carry?.text ? joinContinuation(carry.text, err.partialContent) : err.partialContent);
           const label = err.partialLabel || "the model";
           const writers = carry?.writers || [];
@@ -236,7 +245,7 @@ export class TaskRunner {
           this.note(id, `${err.limit ? "Every model is out of usage" : "No model can answer right now"}. Waiting until ${whenText(err.nextTryAt, this.now())}, then continuing.`);
           return null;
         }
-        if (err.partial) {
+        if (err.partial && refused < 3) {
           this.note(id, `${what}: the model stopped mid-reply. Retrying on another model.`);
           continue;
         }

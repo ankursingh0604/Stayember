@@ -119,3 +119,32 @@ test("pause and resume", async () => {
   runner.resume(t.id);
   assert.equal(runner.get(t.id).status, "queued");
 });
+
+test("a reply that breaks for an unknown reason goes to the next model, and one refused again and again ends the task", async () => {
+  const { runner, fake } = setup({
+    openai: [{ text: PLAN }, { text: "Half of it ", error: "other" }],
+    openrouter: [{ text: "and the rest." }, ...Array(9).fill({ text: "More." })],
+  });
+  const t = runner.create("Job");
+  await runner.kick();
+  const done = runner.get(t.id);
+  assert.equal(done.status, "done");
+  assert.equal(done.steps[0].output, "Half of it and the rest.");
+  assert.equal(fake.calls.filter((c) => c.provider === "openai").length, 2);
+
+  const no = setup({ openai: [{ text: PLAN }, ...Array(50).fill({ text: "I ", error: "rejected" })] });
+  const u = no.runner.create("Job");
+  await no.runner.kick();
+  assert.equal(no.runner.get(u.id).status, "failed");
+  assert.ok(no.fake.calls.length < 15, `${no.fake.calls.length} calls`);
+});
+
+test("a step longer than the model writes at once is finished in parts", async () => {
+  const { runner } = setup({ openai: [{ text: PLAN }, { text: "The first part and", length: true }, { text: "and the second and", length: true }, { text: "and the end." }, { text: "draft" }, { text: "FINAL" }] });
+  const t = runner.create("Job");
+  await runner.kick();
+  const done = runner.get(t.id);
+  assert.equal(done.status, "done");
+  assert.equal(done.steps[0].output, "The first part and the second and the end.");
+  assert.equal(done.steps[0].continuedFrom, undefined);
+});

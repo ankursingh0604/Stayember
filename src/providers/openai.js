@@ -5,7 +5,7 @@
 // check -> Responses API calls with the OAuth access token. Usage counts against the
 // user's own ChatGPT plan limits.
 import crypto from "node:crypto";
-import { ProviderError, errorFromResponse, isOffline, kindFromStatus } from "../errors.js";
+import { ProviderError, errorFromResponse, isOffline, kindFromCode } from "../errors.js";
 import { readSSE } from "../sse.js";
 import { asSent, cleanLevels, refusesEffort } from "../effort.js";
 
@@ -45,7 +45,7 @@ const FRIENDLY = {
 };
 
 export function errorForCode(code, message, status) {
-  const kind = CODE_KINDS[code] || (status ? kindFromStatus(status) : "other");
+  const kind = CODE_KINDS[code] || kindFromCode(code, status);
   return new ProviderError(kind, FRIENDLY[code] || message || code || "ChatGPT request failed", {
     provider: "openai",
     status,

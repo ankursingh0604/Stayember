@@ -31,6 +31,7 @@ export const isNaming = (req) => /short name for a list of chats/.test(String(re
 //   { tool: {id, name, arguments} } reply with a tool call
 //   { error: "limit" }              fail before any output
 //   { text: "par", error: "limit" } fail after some output
+//   { text: "...", length: true }   reach the model's longest reply
 // A step may also be a function (request) => step.
 export function fakeProviders(script = {}) {
   const calls = [];
@@ -44,7 +45,7 @@ export function fakeProviders(script = {}) {
       if (step.text) yield { type: "text", text: step.text };
       if (step.tool) yield { type: "tool", index: 0, ...step.tool };
       if (step.error) throw new ProviderError(step.error, `${name} ${step.error}`, { provider: name });
-      yield { type: "finish", reason: step.tool ? "tool_calls" : "stop" };
+      yield { type: "finish", reason: step.length ? "length" : step.tool ? "tool_calls" : "stop" };
     },
     listModels: async () => [{ id: `${name}-model`, name: `${name} model` }],
   });

@@ -1514,7 +1514,7 @@ async function renderBackups() {
   $("#retry-min").textContent = state.settings.retryMainMinutes;
   const options = [{ value: "", label: "Automatic (Stayember's free models)" }];
   if (state.accounts.local.connected && freeStatus?.local?.model) options.push({ value: `local|${freeStatus.local.model}`, label: `${freeStatus.local.model} (on this computer)`, name: freeStatus.local.model });
-  for (const p of ["zai", "groq"]) {
+  for (const p of ["zai", "groq", "online"]) {
     if (!state.accounts[p].connected) continue;
     try {
       for (const m of await modelsFor(p)) options.push({ value: `${p}|${m.id}`, label: `${m.name} (free)`, name: m.name });
@@ -1528,9 +1528,11 @@ async function renderBackups() {
     }
   }
   for (const p of connectedMain()) {
-    if (p === state.primary?.provider) continue;
+    // Google counts usage for each Gemini model, so another one can take over from the main one.
+    const main = p === state.primary?.provider;
+    if (main && p !== "gemini") continue;
     try {
-      for (const m of await modelsFor(p)) options.push({ value: `${p}|${m.id}`, label: `${state.accounts[p].name} · ${modelText(m)}`, name: m.name });
+      for (const m of (await modelsFor(p)).filter((m) => !main || m.id !== state.primary.model)) options.push({ value: `${p}|${m.id}`, label: `${state.accounts[p].name} · ${modelText(m)}`, name: m.name });
     } catch {}
   }
   // A saved backup whose model list couldn't be loaded stays chosen instead of turning into "Automatic".

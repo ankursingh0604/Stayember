@@ -67,7 +67,7 @@ export const CONTINUE_PROMPT =
   "Your previous reply (above) was cut off before it was finished. Carry on from exactly where it stops, starting with the very next word. Repeat nothing that is already there, add no introduction and don't mention this message.";
 
 // A message from a service, to put inside a longer line of Stayember's own.
-export const bare = (message) => String(message || "").trim().replace(/[.\s]+$/, "");
+export const bare = (message) => String(message || "").trim().replace(/[.!\s]+$/, "");
 
 // A reply can stop inside a word, and models don't reliably finish half a word. So the last
 // word is left out of what the next model gets, and that model writes it in full.
@@ -391,8 +391,10 @@ export class Engine {
       } catch (error) {
         if (signal?.aborted) throw error;
         const err = error instanceof ProviderError ? error : new ProviderError("other", plainMessage(error), { provider: t.provider });
+        // Whatever stopped a reply halfway, the next model finishes it instead of this one again.
+        if (started && err.kind === "other") err.kind = "transient";
         if (["limit", "auth", "transient"].includes(err.kind)) this.coolDown(t, err);
-        if (err.kind === "transient" && !err.resetsAt && (started || err.status === 503)) this.noteDropped(t);
+        if (err.kind === "transient" && !err.resetsAt && (started || [500, 502, 503, 529].includes(err.status))) this.noteDropped(t);
         if (started) {
           // Part of the reply was already sent; the caller retries, and the retry skips this model.
           err.partial = true;

@@ -5,7 +5,7 @@
 //   { type: "text", text }
 //   { type: "tool", index, id?, name?, arguments? }   (pieces of a tool call)
 //   { type: "finish", reason }                       ("stop" | "tool_calls" | "length")
-import { ProviderError, errorFromResponse, isBusy } from "../errors.js";
+import { ProviderError, errorFromResponse, errorInReply } from "../errors.js";
 import { readSSE } from "../sse.js";
 import { asSent, refusesEffort } from "../effort.js";
 
@@ -70,12 +70,8 @@ export async function* streamChatCompletions(
     } catch {
       continue;
     }
-    if (ev?.error) {
-      // Some providers report errors (including rate limits) inside the stream.
-      const status = Number(ev.error.code) || undefined;
-      const kind = isBusy(status, ev.error.code) ? "transient" : status === 429 || status === 402 ? "limit" : status >= 500 ? "transient" : "other";
-      throw new ProviderError(kind, ev.error.message || "Request failed", { provider, status, code: ev.error.code });
-    }
+    // Some providers report errors (including rate limits) inside the stream.
+    if (ev?.error) throw errorInReply(typeof ev.error === "string" ? { message: ev.error } : ev.error, provider);
     const choice = ev?.choices?.[0];
     if (!choice) continue;
     const d = choice.delta || {};
