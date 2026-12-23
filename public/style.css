@@ -523,6 +523,7 @@ option { background: #0d1426; }
 .conns { display: flex; flex-direction: column; gap: 10px; }
 .conn { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); background: rgba(16, 24, 44, 0.6); }
 .conn.on { border-color: rgba(61, 220, 151, 0.4); }
+.conn.alone { border-color: rgba(255, 181, 71, 0.45); }
 .conn .bar { margin-top: 6px; }
 .conn .primary-btn { padding: 8px 16px; font-size: 13.5px; }
 .conn .ob-status:not(:empty) { margin-top: 6px; }

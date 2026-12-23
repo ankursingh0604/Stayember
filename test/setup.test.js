@@ -92,3 +92,16 @@ test("testing a pick returns its real answer, or the reason it failed", async (t
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /model is down/);
 });
+
+test("setup offers a connected model from another account when only one is picked", async () => {
+  const { spareFor } = await import("../public/onboarding.js");
+  const neon = { provider: "gemini", model: "neon", needs: "key", connected: true };
+  const free = { provider: "gemini", model: "lite", connected: true };
+  const opus = { provider: "claude-code", model: "opus", needs: "plan", connected: true };
+  const off = { provider: "groq", model: "oss", connected: false };
+  const online = { provider: "online", model: "x", connected: true };
+  assert.equal(spareFor([neon], [free, off, online, opus]), opus);
+  assert.equal(spareFor([opus], [free, neon, opus]), free);
+  assert.equal(spareFor([neon], [free, off]), free, "the same account is better than nothing");
+  assert.equal(spareFor([free], [free, neon, off, online]), null, "never one the service bills for");
+});

@@ -16,6 +16,12 @@ const PROVIDERS = {
 const keyOf = (m) => `${m.provider}|${m.model}`;
 // What a model runs on, in the words shown to the user.
 const needs = (m) => (m.tier === "free" ? "Free" : `${PROVIDERS[m.provider].name.replace(/ API$/, "")} ${m.needs === "plan" ? "plan" : "API key"}`);
+// A connected model that can take over from the picks: another account first, since models on
+// one account run out together. Never one the service bills for, or the often busy online one.
+export function spareFor(picks, models) {
+  const open = models.filter((m) => m.connected && m.needs !== "key" && m.provider !== "online" && !picks.some((p) => keyOf(p) === keyOf(m)));
+  return open.find((m) => !picks.some((p) => p.provider === m.provider)) || open[0] || null;
+}
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function createOnboarding(ctx) {
@@ -274,6 +280,7 @@ export function createOnboarding(ctx) {
   }
 
   // ------------------------------------------------------------ 3. connect what was picked
+  const billedNote = (list) => el("span", { className: "small", textContent: `${list ? `${list.map((m) => m.name).join(" and ")} ${list.length > 1 ? "need" : "needs"}` : "Needs"} a key with billing turned on, and Google charges you for what you use` });
   function connectRow(p) {
     const info = PROVIDERS[p];
     const mine = picks.filter((m) => m.provider === p);
@@ -300,7 +307,7 @@ export function createOnboarding(ctx) {
         el("b", { textContent: info.name }),
         el("span", { className: `small ${st?.phase === "error" && !on ? "bad" : "dim"}`, textContent: sub }),
         !on && mine.length ? el("span", { className: "small dim", textContent: `For ${mine.map((m) => m.name).join(", ")}` }) : null,
-        billed.length ? el("span", { className: "small", textContent: `${billed.map((m) => m.name).join(" and ")} ${billed.length > 1 ? "need" : "needs"} a key with billing turned on, and Google charges you for what you use` }) : null,
+        billed.length ? billedNote(billed) : null,
         busy && st.phase === "downloading" ? el("div", { className: "bar" }, el("i", { style: `width:${st.pct || 0}%` })) : null,
         p === "claude-code" && !on ? claude.status : null,
       ),
@@ -340,12 +347,19 @@ export function createOnboarding(ctx) {
     const rows = list.map((m) => {
       const t = tests.get(keyOf(m));
       const result = !t ? null : t.busy ? statusLine("busy", "Asking it to say hello…") : t.error ? statusLine("bad", t.error) : statusLine("ok", `“${t.text}” (${(t.ms / 1000).toFixed(1)} s)`);
-      return el("div", { className: `conn${t?.text ? " on" : ""}` }, logo(brandOf(m.provider, m.model, m.name), 40), el("div", { className: "g" }, el("b", { textContent: m.name }), result ? el("div", { className: "ob-status" }, result) : null));
+      return el("div", { className: `conn${t?.text ? " on" : ""}` }, logo(brandOf(m.provider, m.model, m.name), 40), el("div", { className: "g" }, el("b", { textContent: m.name }), m.provider === "gemini" && m.needs === "key" ? billedNote() : null, result ? el("div", { className: "ob-status" }, result) : null));
     });
+    // With one model nothing takes over, which is what Stayember is for, so offer a second.
+    let alone = null;
+    if (list.length === 1 && catalog) {
+      const spare = spareFor(picks, catalog.models);
+      const add = spare && picks.length < MAX ? btn("ghost-btn", `Add ${spare.name}`, () => (picks.push(spare), render())) : btn("ghost-btn", "Pick another model", () => go(1));
+      alone = el("div", { className: "conn alone" }, el("div", { className: "g" }, el("b", { textContent: "Nothing takes over when it runs out" }), el("span", { className: "small dim", textContent: spare ? `${spare.name} is connected but not in use` : "Add a free model as a backup" })), add);
+    }
     const skipped = picks.filter((m) => !connected(m.provider));
     return [
       head("You're ready", list.length > 1 ? "Stayember uses them in this order and switches by itself" : "This model does your work"),
-      el("div", { className: "conns" }, ...rows),
+      el("div", { className: "conns" }, ...rows, ...(alone ? [alone] : [])),
       skipped.length ? el("p", { className: "small dim", textContent: `Not connected, so left out: ${skipped.map((m) => m.name).join(", ")}` }) : null,
       el("div", { className: "ready-act" }, btn("ghost-btn", tests.size ? "Test again" : "Test my models", testAll, { disabled: busy || !list.length }), btn("ghost-btn", "Bring my old ChatGPT or Claude chats", ctx.importChats)),
     ].filter(Boolean);
