@@ -3,7 +3,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -15,13 +14,13 @@ import { fitWork } from "../src/work/fit.js";
 import { fromClaudeTool, toWorkPrompt } from "../src/providers/claudecode.js";
 import { toChatMessages } from "../src/providers/chatcompletions.js";
 import { ProviderError } from "../src/errors.js";
-import { connectedStore, fakeProviders, tmpStore } from "./helpers.js";
+import { connectedStore, fakeProviders, tmpStore, tmpDir } from "./helpers.js";
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "stayember.js");
 const isWin = process.platform === "win32";
 
 function folder(files = {}) {
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "stayember-work-")));
+  const root = fs.realpathSync.native(tmpDir("stayember-work-"));
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), text);

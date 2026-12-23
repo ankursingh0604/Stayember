@@ -323,3 +323,14 @@ test("a refused ChatGPT refresh asks for a new sign-in instead of showing raw JS
     (e) => e.kind === "auth" && e.message === "Your ChatGPT sign-in has ended. Sign in again.",
   );
 });
+
+test("Gemini's model list holds only chat models, with the billed ones last and marked", async () => {
+  const { listModels } = await import("../src/providers/gemini.js");
+  const ids = ["gemini-4-neon", "gemini-3.5-transcribe", "gemini-nano-banana-3", "gemini-robotics-er-2-preview", "gemini-3.5-flash-lite", "gemini-embedding-2", "gemma-4-31b-it"];
+  const fetchImpl = async () => new Response(JSON.stringify({ data: ids.map((id) => ({ id: `models/${id}` })) }));
+  assert.deepEqual(await listModels({ key: "k" }, { fetchImpl }), [
+    { id: "gemini-3.5-flash-lite", name: "gemini-3.5-flash-lite" },
+    { id: "gemma-4-31b-it", name: "gemma-4-31b-it" },
+    { id: "gemini-4-neon", name: "gemini-4-neon", billed: true },
+  ]);
+});

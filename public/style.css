@@ -85,7 +85,7 @@ code { font-family: var(--mono); font-size: 12.5px; background: rgba(92, 225, 23
 #chats-btn { display: none; }
 #topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 26px; border-bottom: 1px solid var(--line); }
 #view-title { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
-#view-title h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: .01em; }
+#view-title h1 { margin: 0; white-space: nowrap; font-size: 18px; font-weight: 600; letter-spacing: .01em; }
 #title-sub { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip {
   display: inline-flex; align-items: center; gap: 9px; padding: 6px 12px 6px 8px; border-radius: 999px;
@@ -154,7 +154,7 @@ option { background: #0d1426; }
 #messages > * { max-width: 860px; margin-left: auto; margin-right: auto; }
 
 /* hero */
-.hero { display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 2vh; }
+.hero { overflow-x: clip; display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 2vh; }
 .orbit-wrap { position: relative; width: 300px; height: 300px; margin-bottom: 10px; }
 .ring { position: absolute; inset: 0; border-radius: 50%; border: 1px dashed rgba(130, 170, 255, 0.2); }
 .ring.r2 { inset: 52px; border-style: solid; border-color: rgba(139, 124, 255, 0.18); }
@@ -571,7 +571,8 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; padding: 0; m
   #convos { display: none; }
   #app[data-view="chat"] #chats-btn { display: block; flex: none; padding: 6px 12px; }
   #app.show-chats #convos { display: flex; position: absolute; left: 0; top: 0; bottom: 0; width: min(280px, 85%); z-index: 20; background: rgba(6, 10, 19, 0.97); box-shadow: 20px 0 50px rgba(0, 0, 0, 0.5); }
-  #view-title { flex: 1; }
+  #view-title { flex: 1; flex-direction: column; gap: 2px; }
+  #title-sub { max-width: 100%; }
   .detail-grid, .settings-grid { grid-template-columns: minmax(0, 1fr); }
   .span2 { grid-column: auto; }
   .hint { display: none; }
@@ -588,6 +589,7 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; padding: 0; m
   #status-chip .dot { display: inline-block; margin-right: 7px; }
   #status-chip .logo { vertical-align: middle; margin-right: 6px; }
   #messages { padding: 20px 14px 10px; }
+  .orbit-wrap { zoom: 0.75; }
   #composer { padding: 8px 12px 14px; }
   #composer-bar { flex-wrap: wrap; }
   .msg { gap: 10px; }

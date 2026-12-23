@@ -174,6 +174,7 @@ function notice(text, isError = false) {
 // Any click whose request fails says so instead of doing nothing.
 addEventListener("unhandledrejection", (e) => e.reason?.message && notice(e.reason.message, true));
 
+const modelText = (m) => (m.billed ? `${m.name} (needs billing)` : m.name);
 async function modelsFor(provider) {
   if (modelCache.has(provider)) return modelCache.get(provider);
   const models = provider === "openrouter" ? (await api("/api/free-models")).models : (await api(`/api/models?provider=${provider}`)).models;
@@ -970,7 +971,7 @@ $("#model-chip").onclick = async (e) => {
     try {
       for (const m of await modelsFor(prov)) {
         const on = state.primary?.provider === prov && (state.primary?.model || "") === (m.id || "");
-        const item = el("button", { type: "button", className: `pop-item${on ? " on" : ""}` }, logo(brandOf(prov, m.id), 24), m.name, on ? el("span", { className: "check", textContent: "✓" }) : null);
+        const item = el("button", { type: "button", className: `pop-item${on ? " on" : ""}` }, logo(brandOf(prov, m.id), 24), modelText(m), on ? el("span", { className: "check", textContent: "✓" }) : null);
         item.onclick = async () => {
           state = await api("/api/primary", { provider: prov, model: m.id, name: m.name });
           menu.hidden = true;
@@ -1481,7 +1482,7 @@ async function renderPrimary() {
   modelSel.replaceChildren(el("option", { textContent: "Loading models…" }));
   try {
     const models = await modelsFor(provider);
-    modelSel.replaceChildren(...models.map((m) => el("option", { value: m.id, textContent: m.name, selected: state.primary?.model === m.id })));
+    modelSel.replaceChildren(...models.map((m) => el("option", { value: m.id, textContent: modelText(m), selected: state.primary?.model === m.id })));
     if (state.primary?.model == null && models[0]) {
       state = await api("/api/primary", { provider, model: models[0].id, name: models[0].name });
       renderAll();
@@ -1527,7 +1528,7 @@ async function renderBackups() {
   for (const p of connectedMain()) {
     if (p === state.primary?.provider) continue;
     try {
-      for (const m of await modelsFor(p)) options.push({ value: `${p}|${m.id}`, label: `${state.accounts[p].name} · ${m.name}`, name: m.name });
+      for (const m of await modelsFor(p)) options.push({ value: `${p}|${m.id}`, label: `${state.accounts[p].name} · ${modelText(m)}`, name: m.name });
     } catch {}
   }
   // A saved backup whose model list couldn't be loaded stays chosen instead of turning into "Automatic".

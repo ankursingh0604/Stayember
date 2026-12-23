@@ -4,8 +4,22 @@ import path from "node:path";
 import { Store } from "../src/store.js";
 import { ProviderError } from "../src/errors.js";
 
+// A folder for one test file, removed when its tests are over.
+const made = [];
+export function tmpDir(name = "stayember-test-") {
+  made.push(fs.mkdtempSync(path.join(os.tmpdir(), name)));
+  return made.at(-1);
+}
+process.on("exit", () => {
+  for (const dir of made) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {} // Windows keeps a file that is still in use
+  }
+});
+
 export function tmpStore() {
-  return new Store(fs.mkdtempSync(path.join(os.tmpdir(), "stayember-test-")));
+  return new Store(tmpDir());
 }
 
 // The small extra request that names a new chat (src/names.js). The scripted models give it

@@ -2,12 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as cc from "../src/providers/claudecode.js";
 import { Engine } from "../src/engine.js";
-import { connectedStore, fakeProviders } from "./helpers.js";
+import { connectedStore, fakeProviders, tmpDir } from "./helpers.js";
 
 // A fake `claude` process that prints the given stream-json lines.
 function fakeSpawn(lines, record = {}) {
@@ -189,7 +188,7 @@ const hookOut = (stdout) => ({ type: "system", subtype: "hook_response", hook_ev
 const done = { type: "result", subtype: "success", is_error: false };
 
 test("reports the exact model and effort, and passes the chosen effort", async () => {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "stayember work-"));
+  const cwd = tmpDir("stayember work-");
   const rec = {};
   const lines = [start("claude-opus-5-6"), delta("Hi"), hookOut("some other hook"), hookOut("stayember-effort:high"), done];
   const out = await collect(cc.stream({ effort: "xhigh", version: "2.1.355 (Claude Code)" }, { model: "opus", messages: msgs }, { cwd, spawnImpl: fakeSpawn(lines, rec) }));
@@ -201,7 +200,7 @@ test("reports the exact model and effort, and passes the chosen effort", async (
 });
 
 test("no effort flag by default or for a bad value, and no report options on an old Claude Code", async () => {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "stayember-work-"));
+  const cwd = tmpDir("stayember-work-");
   for (const acct of [{ version: "2.1.100" }, { effort: "high & calc" }]) {
     const rec = {};
     await collect(cc.stream(acct, { messages: msgs }, { cwd, spawnImpl: fakeSpawn([delta("Hi"), done], rec) }));

@@ -2,9 +2,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { defaultDataDir } from "../src/store.js";
+import { tmpDir } from "./helpers.js";
 
 // Runs fn as if on a Windows computer with this local app data folder.
 function onWindows(local, fn) {
@@ -22,7 +22,7 @@ function onWindows(local, fn) {
 }
 
 test("data from the app's old names is kept; new computers get a Stayember folder", () => {
-  const local = fs.mkdtempSync(path.join(os.tmpdir(), "stayember-rename-"));
+  const local = tmpDir("stayember-rename-");
   const put = (name, file = "data.json") => {
     fs.mkdirSync(path.join(local, name), { recursive: true });
     fs.writeFileSync(path.join(local, name, file), "{}");

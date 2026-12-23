@@ -3,15 +3,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { tmpDir } from "./helpers.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("npm run package: makes a complete package with nothing personal in it", (t) => {
-  const out = fs.mkdtempSync(path.join(os.tmpdir(), "stayember-dist-"));
+  const out = tmpDir("stayember-dist-");
   t.after(() => fs.rmSync(out, { recursive: true, force: true }));
   execFileSync(process.execPath, [path.join(ROOT, "installer", "build.mjs"), "--out", out, "--source", "https://example.test/dl/"]);
   const latest = JSON.parse(fs.readFileSync(path.join(out, "latest.json"), "utf8"));

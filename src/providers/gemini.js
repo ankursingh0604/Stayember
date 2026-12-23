@@ -5,14 +5,20 @@ import { streamChatCompletions } from "./chatcompletions.js";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
 
+// Google lists every model it has, also the ones made for pictures, sound or robots.
+const NOT_CHAT = /embedding|image|banana|tts|audio|live|transcribe|translate|robotics|computer-use/;
+// No free tier (https://ai.google.dev/gemini-api/docs/pricing, December 2026).
+const BILLED = /^gemini-4-(carbon|argon|neon)/;
+
 export async function listModels(account, { fetchImpl = fetch } = {}) {
   const res = await fetchImpl(`${BASE}/models`, { headers: { Authorization: `Bearer ${account.key}` } });
   if (!res.ok) throw await errorFromResponse(res, "gemini");
   const body = await res.json();
   return (body.data || [])
     .map((m) => m.id.replace(/^models\//, ""))
-    .filter((id) => /^gemini|^gemma/.test(id) && !/embedding|image|tts|audio|live/.test(id))
-    .map((id) => ({ id, name: id }));
+    .filter((id) => /^gemini|^gemma/.test(id) && !NOT_CHAT.test(id))
+    .map((id) => ({ id, name: id, ...(BILLED.test(id) ? { billed: true } : {}) }))
+    .sort((a, b) => !!a.billed - !!b.billed);
 }
 
 export function stream(account, req, opts) {

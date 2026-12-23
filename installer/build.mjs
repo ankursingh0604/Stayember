@@ -46,7 +46,7 @@ const fill = (text) =>
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), "stayember-package-"));
 try {
   for (const item of [...INCLUDE, ...OPTIONAL.filter((f) => fs.existsSync(path.join(ROOT, f)))]) {
-    fs.cpSync(path.join(ROOT, item), path.join(stage, item), { recursive: true });
+    fs.cpSync(path.join(ROOT, item), path.join(stage, item), { recursive: true, filter: (f) => !/\.backup\b/.test(path.basename(f)) });
   }
   for (const f of ["update.ps1", "uninstall.ps1", "update.sh", "uninstall.sh"]) {
     const file = path.join(stage, "installer", f);
