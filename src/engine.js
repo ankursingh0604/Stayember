@@ -214,7 +214,8 @@ export class Engine {
   // Backups the user chose, or the best free models when they chose none.
   async backups(needsTools) {
     const s = this.store.state;
-    const chosen = (s.backups || []).filter((b) => s.accounts[b.provider]);
+    // A backup that is made the main model later is not its own backup.
+    const chosen = (s.backups || []).filter((b) => s.accounts[b.provider] && !(b.provider === s.primary?.provider && b.model === s.primary?.model));
     if (chosen.length) return chosen.slice(0, this.settings.backupCount);
     // Automatic: free models on the user's own connected accounts, then Stayember's
     // built-in free backups, which need no account.

@@ -92,3 +92,12 @@ test("no account connected gives a clear error", async () => {
   });
   await assert.rejects(engine.complete(ask), /Connect an AI account/);
 });
+
+test("a backup made the main model isn't listed as its own backup", async () => {
+  const { engine, store } = setup();
+  store.update((s) => {
+    s.primary = { provider: "openai", model: "gpt-x" };
+    s.backups = [{ provider: "openai", model: "gpt-x", name: "GPT X" }, { provider: "openrouter", model: "a:free", name: "A" }];
+  });
+  assert.deepEqual((await engine.chain()).map((t) => `${t.role} ${t.model}`), ["main gpt-x", "backup a:free"]);
+});
