@@ -11,13 +11,35 @@ permissions:
   contents: write
 
 jobs:
+  # The install check needs a Mac, and GitHub sometimes has none free. When it already passed
+  # on main for exactly this commit, it isn't repeated.
+  checked:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/install-check.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success" --jq .total_count) || n=0
+          if [ "$n" -gt 0 ]; then passed=true; else passed=false; fi
+          echo "Install check already passed for $GITHUB_SHA: $passed"
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+
   install-check:
+    needs: checked
+    if: needs.checked.outputs.passed != 'true'
     uses: ./.github/workflows/install-check.yml
     permissions:
       contents: read
 
   release:
-    needs: install-check
+    needs: [checked, install-check]
+    # Only after a pass: the one from main, or the one just run here.
+    if: ${{ !cancelled() && needs.checked.result == 'success' && (needs.checked.outputs.passed == 'true' || needs.install-check.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
