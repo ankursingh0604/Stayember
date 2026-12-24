@@ -266,12 +266,14 @@ function renderTop() {
     const main = chain.find((n) => n.role === "main");
     const near = main && !main.coolingUntil ? nearlyOut(main.usage, time) : null;
     chip.className = `chip${near ? " near" : ""}`;
-    chip.replaceChildren(
+    // replaceChildren would write an empty piece out as "null".
+    const parts = [
       el("span", { className: "dot" }),
       p ? logo(brandOf(p.provider, p.model), 16) : null,
       p ? `${state.accounts[p.provider]?.name}${p.name || p.model ? ` · ${p.name || p.model}` : ""}` : "Ready",
       near ? el("span", { className: "chip-use", title: near.text }, near.short, el("span", { className: "chip-reset", textContent: near.resets })) : null,
-    );
+    ];
+    chip.replaceChildren(...parts.filter(Boolean));
   }
 }
 

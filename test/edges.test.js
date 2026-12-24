@@ -1,6 +1,7 @@
 // Small situations that used to look wrong on screen.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createApp } from "../src/server.js";
 import { whenText } from "../src/engine.js";
 import { ProviderError } from "../src/errors.js";
@@ -115,4 +116,25 @@ test("a reply that failed half-way is kept, and Try again finishes it", async (t
   assert.equal(ev.at(-1).message.content, "The first half and the rest.");
   assert.equal(s.msgs().length, 2);
   assert.ok(!s.msgs()[1].stopped);
+});
+
+// The page's own el() skips an empty piece. The browser's functions write it out as "null".
+test("no empty piece is handed to the browser, which would show it as the word null", () => {
+  const dir = new URL("../public/", import.meta.url);
+  let looked = 0;
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".js"))) {
+    const code = fs.readFileSync(new URL(file, dir), "utf8");
+    for (const { index, 0: call } of code.matchAll(/\.(replaceChildren|append|prepend|before|after)\(/g)) {
+      let depth = 1;
+      let own = ""; // what is handed over directly, without what is inside brackets
+      for (let i = index + call.length; depth && i < code.length; i++) {
+        if (")]}".includes(code[i])) depth--;
+        if (depth === 1) own += code[i];
+        if ("([{".includes(code[i])) depth++;
+      }
+      looked++;
+      assert.doesNotMatch(own, /\bnull\b|\bundefined\b|&&/, `${file}: ${call}${own.trim().slice(0, 200)}`);
+    }
+  }
+  assert.ok(looked > 40);
 });
